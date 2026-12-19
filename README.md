@@ -2,7 +2,7 @@
 
 **AI Agent Decision Assurance Platform** — tests whether AI agents behave correctly, captures execution evidence, quantifies simulated business impact, and recommends release readiness.
 
-> Status: **Phase 0 (Repository & Engineering Foundation)** in progress. No application runtime, database models, or frontend UI exist yet. See [AGENTS.md](AGENTS.md) for the full architecture charter and roadmap.
+> Status: **Phase 1 (FastAPI Backend Foundation)** implemented. Domain models, Alembic migrations, authentication, agent adapters, and frontend UI are not yet implemented. See [AGENTS.md](AGENTS.md) for the full architecture charter and roadmap.
 
 ## Repository Structure
 
@@ -64,18 +64,19 @@ uv run ruff format --check .
 uv run pytest
 ```
 
-### Planned Phase 1 Execution Command (not yet implemented)
+### Run the Backend API (Phase 1)
 
-Once Phase 1 (`backend/app/main.py`) is implemented and approved:
+From `backend/`:
 
 ```powershell
-cd backend
 uv run uvicorn app.main:app --reload
 ```
 
-Planned endpoints:
-- `GET /health` — application liveness check
-- `GET /api/v1/health` — dependency readiness check (returns HTTP `503` when readiness requirements are not satisfied)
+Available endpoints:
+- `GET /health` — application liveness check (`200 OK`)
+- `GET /api/v1/health` — dependency readiness check (`200 OK` when DB is reachable, `503 Service Unavailable` when unconfigured or unreachable)
+- `GET /docs` — Swagger UI
+- `GET /openapi.json` — OpenAPI schema
 
 ## Architecture Decisions
 
