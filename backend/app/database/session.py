@@ -5,11 +5,13 @@ from collections.abc import Generator
 from dataclasses import dataclass
 from typing import Literal
 
+from fastapi import Request, status
 from sqlalchemy import Engine, create_engine, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.config import Settings
+from app.core.exceptions import AppError
 
 logger = logging.getLogger("proofloop.database")
 
@@ -59,6 +61,20 @@ def get_db_session(session_factory: sessionmaker[Session]) -> Generator[Session,
         yield session
     finally:
         session.close()
+
+
+def get_db(request: Request) -> Generator[Session, None, None]:
+    """FastAPI dependency yielding a request-scoped database session."""
+    session_factory: sessionmaker[Session] | None = getattr(
+        request.app.state, "db_session_factory", None
+    )
+    if session_factory is None:
+        raise AppError(
+            code="DATABASE_UNAVAILABLE",
+            message="Database connection is not configured.",
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+        )
+    yield from get_db_session(session_factory)
 
 
 def check_database_readiness(engine: Engine | None, *, is_configured: bool) -> DatabaseCheckResult:

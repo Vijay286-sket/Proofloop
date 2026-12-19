@@ -2,7 +2,7 @@
 
 **AI Agent Decision Assurance Platform** — tests whether AI agents behave correctly, captures execution evidence, quantifies simulated business impact, and recommends release readiness.
 
-> Status: **Phase 1 (FastAPI Backend Foundation)** implemented. Domain models, Alembic migrations, authentication, agent adapters, and frontend UI are not yet implemented. See [AGENTS.md](AGENTS.md) for the full architecture charter and roadmap.
+> Status: **Phase 2 (Database & Domain Foundation)** implemented. Authentication, agent adapters, execution engine, and frontend UI are not yet implemented. See [AGENTS.md](AGENTS.md) for the full architecture charter and roadmap.
 
 ## Repository Structure
 
@@ -60,9 +60,14 @@ uv run ruff check .
 # Format check
 uv run ruff format --check .
 
-# Run tests (once Phase 1 tests exist)
+# Run tests (DB integration tests require a separate `proofloop_test` database)
 uv run pytest
+
+# Apply Alembic migrations to the configured DATABASE_URL
+uv run alembic upgrade head
 ```
+
+See [docs/architecture/database-schema.md](docs/architecture/database-schema.md) for the Phase 2 domain schema and immutability safeguards.
 
 ### Run the Backend API (Phase 1)
 
