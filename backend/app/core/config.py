@@ -33,6 +33,10 @@ class Settings(BaseSettings):
     database_url: SecretStr | None = None
     db_connect_timeout_seconds: int = Field(default=3, ge=1, le=30)
 
+    jwt_secret_key: SecretStr | None = None
+    jwt_algorithm: Literal["HS256"] = "HS256"
+    jwt_access_token_expire_minutes: int = Field(default=15, ge=1, le=60)
+
     @field_validator("api_v1_prefix")
     @classmethod
     def normalize_api_prefix(cls, value: str) -> str:
@@ -42,12 +46,20 @@ class Settings(BaseSettings):
             cleaned = f"/{cleaned}"
         return cleaned.rstrip("/") or "/api/v1"
 
-    @field_validator("database_url", mode="before")
+    @field_validator("database_url", "jwt_secret_key", mode="before")
     @classmethod
-    def empty_database_url_to_none(cls, value: object) -> object:
-        """Treat blank DATABASE_URL values as unconfigured (None)."""
+    def empty_secret_to_none(cls, value: object) -> object:
+        """Treat blank secret strings as unconfigured (None)."""
         if isinstance(value, str) and not value.strip():
             return None
+        return value
+
+    @field_validator("jwt_secret_key")
+    @classmethod
+    def validate_jwt_secret_length(cls, value: SecretStr | None) -> SecretStr | None:
+        """Reject short JWT secrets when configured."""
+        if value is not None and len(value.get_secret_value().strip()) < 32:
+            raise ValueError("JWT_SECRET_KEY must be at least 32 characters long.")
         return value
 
     def get_database_url(self) -> str | None:
@@ -55,6 +67,13 @@ class Settings(BaseSettings):
         if self.database_url is None:
             return None
         raw = self.database_url.get_secret_value().strip()
+        return raw or None
+
+    def get_jwt_secret_key(self) -> str | None:
+        """Return the raw JWT signing secret if configured, else None."""
+        if self.jwt_secret_key is None:
+            return None
+        raw = self.jwt_secret_key.get_secret_value().strip()
         return raw or None
 
 

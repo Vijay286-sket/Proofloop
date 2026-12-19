@@ -2,7 +2,7 @@
 
 **AI Agent Decision Assurance Platform** — tests whether AI agents behave correctly, captures execution evidence, quantifies simulated business impact, and recommends release readiness.
 
-> Status: **Phase 2 (Database & Domain Foundation)** implemented. Authentication, agent adapters, execution engine, and frontend UI are not yet implemented. See [AGENTS.md](AGENTS.md) for the full architecture charter and roadmap.
+> Status: **Phase 3 (Authentication & Authorization)** implemented. Agent adapters, execution engine, evaluation engine, and frontend UI are not yet implemented. See [AGENTS.md](AGENTS.md) for the full architecture charter and roadmap.
 
 ## Repository Structure
 
@@ -38,9 +38,10 @@ ProofLoop/
    cd ProofLoop
    ```
 
-2. Copy the environment template (never commit `.env`):
+2. Copy the environment template (never commit `.env`) and generate a local `JWT_SECRET_KEY`:
    ```powershell
    Copy-Item .env.example .env
+   python -c "import secrets; print(secrets.token_urlsafe(48))"
    ```
 
 3. Set up the backend Python 3.12 virtual environment and install locked dependencies:
@@ -80,8 +81,22 @@ uv run uvicorn app.main:app --reload
 Available endpoints:
 - `GET /health` — application liveness check (`200 OK`)
 - `GET /api/v1/health` — dependency readiness check (`200 OK` when DB is reachable, `503 Service Unavailable` when unconfigured or unreachable)
+- `POST /api/v1/auth/register` — public user registration (`viewer` role)
+- `POST /api/v1/auth/login` — JSON login returning a 15-minute JWT access token
+- `GET /api/v1/auth/me` — current authenticated user profile (`HTTPBearer`)
+- `PATCH /api/v1/admin/users/{user_id}/role` — admin-only role update
+- `PATCH /api/v1/admin/users/{user_id}/status` — admin-only user activation/deactivation
 - `GET /docs` — Swagger UI
 - `GET /openapi.json` — OpenAPI schema
+
+Bootstrap the first administrator interactively (never pass passwords as CLI args):
+
+```powershell
+cd backend
+uv run python -m app.cli.bootstrap_admin
+```
+
+See [docs/architecture/authentication.md](docs/architecture/authentication.md) for the Phase 3 security design and Swagger demo steps.
 
 ## Architecture Decisions
 

@@ -7,6 +7,8 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from app.api.routes.admin_users import router as admin_users_router
+from app.api.routes.auth import router as auth_router
 from app.api.routes.health import liveness_router, readiness_router
 from app.core.config import Settings, get_settings
 from app.core.exceptions import register_exception_handlers
@@ -25,6 +27,9 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.db_engine = engine
     app.state.db_session_factory = create_session_factory(engine) if engine is not None else None
 
+    if settings.app_env != "test" and not settings.get_jwt_secret_key():
+        raise RuntimeError("JWT_SECRET_KEY must be configured (minimum 32 characters).")
+
     logger.info(
         "ProofLoop backend started",
         extra={
@@ -32,6 +37,7 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
             "version": settings.app_version,
             "environment": settings.app_env,
             "database_configured": settings.get_database_url() is not None,
+            "jwt_configured": settings.get_jwt_secret_key() is not None,
         },
     )
     try:
@@ -74,6 +80,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app.include_router(liveness_router)
     app.include_router(readiness_router, prefix=app_settings.api_v1_prefix)
+    app.include_router(auth_router, prefix=app_settings.api_v1_prefix)
+    app.include_router(admin_users_router, prefix=app_settings.api_v1_prefix)
 
     return app
 

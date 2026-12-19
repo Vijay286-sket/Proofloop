@@ -50,12 +50,14 @@ class AppError(Exception):
         message: str,
         status_code: int = status.HTTP_400_BAD_REQUEST,
         details: Any = None,
+        headers: dict[str, str] | None = None,
     ) -> None:
         super().__init__(message)
         self.code = code
         self.message = message
         self.status_code = status_code
         self.details = details
+        self.headers = headers
 
 
 def _resolve_request_id(request: Request) -> str | None:
@@ -69,6 +71,7 @@ def _error_json_response(
     message: str,
     request_id: str | None,
     details: Any = None,
+    headers: dict[str, str] | None = None,
 ) -> JSONResponse:
     body = ErrorResponse(
         error=ErrorDetail(
@@ -78,8 +81,14 @@ def _error_json_response(
             details=details,
         )
     )
-    headers = {"X-Request-ID": request_id} if request_id else None
-    return JSONResponse(status_code=status_code, content=body.model_dump(), headers=headers)
+    response_headers = dict(headers) if headers else {}
+    if request_id:
+        response_headers["X-Request-ID"] = request_id
+    return JSONResponse(
+        status_code=status_code,
+        content=body.model_dump(),
+        headers=response_headers or None,
+    )
 
 
 def register_exception_handlers(app: FastAPI) -> None:
@@ -102,6 +111,7 @@ def register_exception_handlers(app: FastAPI) -> None:
             message=exc.message,
             request_id=req_id,
             details=exc.details,
+            headers=exc.headers,
         )
 
     @app.exception_handler(StarletteHTTPException)
