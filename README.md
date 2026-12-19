@@ -2,7 +2,7 @@
 
 **AI Agent Decision Assurance Platform** — tests whether AI agents behave correctly, captures execution evidence, quantifies simulated business impact, and recommends release readiness.
 
-> Status: **Phase 3 (Authentication & Authorization)** implemented. Agent adapters, execution engine, evaluation engine, and frontend UI are not yet implemented. See [AGENTS.md](AGENTS.md) for the full architecture charter and roadmap.
+> Status: **Phase 4 (Agent Registry & Adapter Contract)** implemented. Scenario management, execution engine, evaluation engine, and frontend UI are not yet implemented. See [AGENTS.md](AGENTS.md) for the full architecture charter and roadmap.
 
 ## Repository Structure
 
@@ -86,6 +86,8 @@ Available endpoints:
 - `GET /api/v1/auth/me` — current authenticated user profile (`HTTPBearer`)
 - `PATCH /api/v1/admin/users/{user_id}/role` — admin-only role update
 - `PATCH /api/v1/admin/users/{user_id}/status` — admin-only user activation/deactivation
+- `POST /api/v1/agents`, `GET /api/v1/agents`, `GET/PATCH /api/v1/agents/{agent_id}` — Agent Registry
+- `POST/GET /api/v1/agents/{agent_id}/versions`, `GET /api/v1/agents/{agent_id}/versions/{version_id}` — immutable `AgentVersion` registry (`custom_python`, `langgraph`)
 - `GET /docs` — Swagger UI
 - `GET /openapi.json` — OpenAPI schema
 

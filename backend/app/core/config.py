@@ -37,6 +37,13 @@ class Settings(BaseSettings):
     jwt_algorithm: Literal["HS256"] = "HS256"
     jwt_access_token_expire_minutes: int = Field(default=15, ge=1, le=60)
 
+    # Trusted in-process agent execution settings (MVP; not a security sandbox)
+    allowed_agent_entrypoint_prefixes: list[str] = Field(
+        default_factory=lambda: ["proofloop_agents.", "demo_agents."]
+    )
+    default_agent_timeout_seconds: float = Field(default=10.0, gt=0.0, le=120.0)
+    max_trace_payload_bytes: int = Field(default=32768, ge=1024, le=1048576)
+
     @field_validator("api_v1_prefix")
     @classmethod
     def normalize_api_prefix(cls, value: str) -> str:

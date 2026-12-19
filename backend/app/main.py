@@ -8,6 +8,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.routes.admin_users import router as admin_users_router
+from app.api.routes.agents import router as agents_router
 from app.api.routes.auth import router as auth_router
 from app.api.routes.health import liveness_router, readiness_router
 from app.core.config import Settings, get_settings
@@ -82,6 +83,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(readiness_router, prefix=app_settings.api_v1_prefix)
     app.include_router(auth_router, prefix=app_settings.api_v1_prefix)
     app.include_router(admin_users_router, prefix=app_settings.api_v1_prefix)
+    app.include_router(agents_router, prefix=app_settings.api_v1_prefix)
 
     return app
 
