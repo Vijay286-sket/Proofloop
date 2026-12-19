@@ -1,0 +1,50 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# Virtual environments
+.venv/
+venv/
+env/
+backend/.venv/
+
+# Environment & secrets
+.env
+.env.*
+!.env.example
+.envrc
+*.pem
+*.key
+*.p12
+*.pfx
+*.secret
+*.secrets
+secrets/
+*credentials*.json
+service-account*.json
+id_rsa*
+id_ed25519*
+
+# Node / Frontend (deferred to Phase 12)
+node_modules/
+frontend/.next/
+frontend/out/
+
+# Databases & local artifacts
+*.db
+*.sqlite
+*.sqlite3
+*.log
+
+# OS & IDEs
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

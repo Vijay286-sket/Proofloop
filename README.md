@@ -1,0 +1,82 @@
+# ProofLoop
+
+**AI Agent Decision Assurance Platform** — tests whether AI agents behave correctly, captures execution evidence, quantifies simulated business impact, and recommends release readiness.
+
+> Status: **Phase 0 (Repository & Engineering Foundation)** in progress. No application runtime, database models, or frontend UI exist yet. See [AGENTS.md](AGENTS.md) for the full architecture charter and roadmap.
+
+## Repository Structure
+
+```text
+ProofLoop/
+├── AGENTS.md                                       # Architecture & implementation charter
+├── README.md                                       # Project overview and setup instructions
+├── .gitignore                                      # Git ignore rules (secrets, venvs, caches)
+├── .env.example                                    # Documented environment variables template
+├── docs/
+│   └── decisions/
+│       └── ADR-0001-foundation-decisions.md        # Approved Phase 0/1 architectural decisions
+└── backend/
+    ├── pyproject.toml                              # Backend dependencies & tool config (uv)
+    ├── uv.lock                                     # Locked Python dependency versions
+    └── .venv/                                      # Local Python 3.12 virtualenv (gitignored)
+```
+
+> **Frontend:** The Next.js + TypeScript scaffold is intentionally **deferred until Phase 12** (after backend API contracts are established).
+
+## Prerequisites
+
+- **Python 3.12+**
+- **[uv](https://docs.astral.sh/uv/)** (Python package & environment manager)
+- **Git**
+- **PostgreSQL** (required for live database readiness checks in Phase 1 and migrations in Phase 2; verify local availability independently before assuming it is running)
+- **Node.js 20+** (deferred until Phase 12)
+
+## Local Setup
+
+1. Clone or open the repository:
+   ```powershell
+   cd ProofLoop
+   ```
+
+2. Copy the environment template (never commit `.env`):
+   ```powershell
+   Copy-Item .env.example .env
+   ```
+
+3. Set up the backend Python 3.12 virtual environment and install locked dependencies:
+   ```powershell
+   cd backend
+   uv sync --python 3.12
+   ```
+
+## Development Commands
+
+From `backend/`:
+
+```powershell
+# Lint check (once Phase 1 source files exist)
+uv run ruff check .
+
+# Format check
+uv run ruff format --check .
+
+# Run tests (once Phase 1 tests exist)
+uv run pytest
+```
+
+### Planned Phase 1 Execution Command (not yet implemented)
+
+Once Phase 1 (`backend/app/main.py`) is implemented and approved:
+
+```powershell
+cd backend
+uv run uvicorn app.main:app --reload
+```
+
+Planned endpoints:
+- `GET /health` — application liveness check
+- `GET /api/v1/health` — dependency readiness check (returns HTTP `503` when readiness requirements are not satisfied)
+
+## Architecture Decisions
+
+Recorded in [docs/decisions/ADR-0001-foundation-decisions.md](docs/decisions/ADR-0001-foundation-decisions.md).
