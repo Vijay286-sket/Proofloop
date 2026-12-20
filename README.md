@@ -2,7 +2,7 @@
 
 **AI Agent Decision Assurance Platform** — tests whether AI agents behave correctly, captures execution evidence, quantifies simulated business impact, and recommends release readiness.
 
-> Status: **Phase 6 (Controlled Agent Execution)** implemented. Evaluation engine, business impact, release assessment, and frontend UI are not yet implemented. See [AGENTS.md](AGENTS.md) for the full architecture charter and roadmap.
+> Status: **Phase 7 (Deterministic Agent Evaluation Engine)** implemented. Business impact calculation, release assessment, version comparison, and frontend UI are not yet implemented. See [AGENTS.md](AGENTS.md) for the full architecture charter and roadmap.
 
 ## Repository Structure
 
@@ -91,6 +91,7 @@ Available endpoints:
 - `POST/GET /api/v1/scenarios`, `GET/PATCH /api/v1/scenarios/{scenario_id}` — Scenario Management
 - `POST/GET /api/v1/scenarios/{scenario_id}/versions`, `GET /api/v1/scenarios/{scenario_id}/versions/{version_id}/policies` — immutable `ScenarioVersion` & `PolicyVersion` associations
 - `POST/GET /api/v1/runs`, `GET /api/v1/runs/{run_id}`, `GET /api/v1/runs/{run_id}/events` — Controlled Agent Execution & traces
+- `POST /api/v1/evaluations`, `GET /api/v1/evaluations/{evaluation_id}`, `GET .../results`, `GET .../evidence` — Deterministic Evaluation Engine
 - `GET /docs` — Swagger UI
 - `GET /openapi.json` — OpenAPI schema
 
