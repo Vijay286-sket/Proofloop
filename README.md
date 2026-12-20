@@ -2,7 +2,7 @@
 
 **AI Agent Decision Assurance Platform** — tests whether AI agents behave correctly, captures execution evidence, quantifies simulated business impact, and recommends release readiness.
 
-> Status: **Phase 5 (Scenario Management)** implemented. Execution engine, evaluation engine, business impact, and frontend UI are not yet implemented. See [AGENTS.md](AGENTS.md) for the full architecture charter and roadmap.
+> Status: **Phase 6 (Controlled Agent Execution)** implemented. Evaluation engine, business impact, release assessment, and frontend UI are not yet implemented. See [AGENTS.md](AGENTS.md) for the full architecture charter and roadmap.
 
 ## Repository Structure
 
@@ -90,6 +90,7 @@ Available endpoints:
 - `POST/GET /api/v1/agents/{agent_id}/versions`, `GET /api/v1/agents/{agent_id}/versions/{version_id}` — immutable `AgentVersion` registry (`custom_python`, `langgraph`)
 - `POST/GET /api/v1/scenarios`, `GET/PATCH /api/v1/scenarios/{scenario_id}` — Scenario Management
 - `POST/GET /api/v1/scenarios/{scenario_id}/versions`, `GET /api/v1/scenarios/{scenario_id}/versions/{version_id}/policies` — immutable `ScenarioVersion` & `PolicyVersion` associations
+- `POST/GET /api/v1/runs`, `GET /api/v1/runs/{run_id}`, `GET /api/v1/runs/{run_id}/events` — Controlled Agent Execution & traces
 - `GET /docs` — Swagger UI
 - `GET /openapi.json` — OpenAPI schema
 

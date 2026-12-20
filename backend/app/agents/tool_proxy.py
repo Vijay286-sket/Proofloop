@@ -25,19 +25,18 @@ class ToolProxy:
         collector: EventCollector,
     ) -> None:
         self._collector = collector
-        allowed_set = set(allowed_tools)
-        self._tools: dict[str, Callable[..., Any]] = {
-            name: fn for name, fn in tools.items() if name in allowed_set
-        }
+        self._registered_tools: dict[str, Callable[..., Any]] = dict(tools)
+        self._allowed_tools: frozenset[str] = frozenset(allowed_tools) & frozenset(
+            self._registered_tools.keys()
+        )
 
     def available_tools(self) -> tuple[str, ...]:
-        """Return the sorted names of tools exposed to the agent."""
-        return tuple(sorted(self._tools.keys()))
+        """Return the sorted names of explicitly allowed tools."""
+        return tuple(sorted(self._allowed_tools))
 
     def call(self, tool_name: str, /, **kwargs: Any) -> Any:
         """Invoke an allowed tool and record tool_selected / tool_result events."""
-        fn = self._tools.get(tool_name)
-        if fn is None:
+        if tool_name not in self._allowed_tools:
             self._collector.record(
                 "execution_error",
                 {
@@ -47,6 +46,8 @@ class ToolProxy:
                 },
             )
             raise ToolAccessError(f"Tool '{tool_name}' is not registered or not allowed.")
+
+        fn = self._registered_tools[tool_name]
 
         self._collector.record(
             "tool_selected",
@@ -87,4 +88,4 @@ class ToolProxy:
             _wrapped.__name__ = name
             return _wrapped
 
-        return {name: _make_wrapper(name) for name in self.available_tools()}
+        return {name: _make_wrapper(name) for name in sorted(self._registered_tools.keys())}

@@ -1,0 +1,27 @@
+# ProofLoop Controlled Agent Execution (Phase 6)
+
+## Overview
+
+Phase 6 orchestrates controlled execution of registered `AgentVersion`s against immutable `ScenarioVersion`s under `/api/v1/runs`, persisting `TestRun` records and ordered `ExecutionEvent` traces using Phase 2 models and Phase 4 adapters. No database schema migration is required.
+
+## Execution Lifecycle & Transaction Strategy
+
+`TestRun.status` transitions strictly: `pending` → `running` → terminal (`completed` | `failed` | `timed_out`).
+
+1. **Validate & Create (`pending`):** Verify `AgentVersion`, `ScenarioVersion`, active parent `Agent`/`Scenario`, and adapter availability; insert `TestRun(status="pending")` and commit.
+2. **Start (`running`):** Set `status="running"` and `started_at` and commit.
+3. **Execute Outside DB Transaction:** Instantiate a fresh `MockToolEnvironment` from `ScenarioVersion.mock_state_seed`, derive `allowed_tools` by removing `ScenarioVersion.expected_tools.forbidden`, and invoke `adapter.execute(agent_input, context)`.
+4. **Finalize & Persist Evidence:** Acquire `SELECT ... FOR UPDATE` on `TestRun` (preventing duplicate finalization), persist `ExecutionEvent`s in sequence order, and commit terminal `status`, `output_payload`, `error_summary`, `execution_metadata`, and `completed_at`. If event persistence fails, a recovery update marks the run `failed` (`EVENT_PERSISTENCE_ERROR`) so runs never remain stuck in `running`.
+
+## Mock Tool Environment & Security Boundaries
+
+- **Registered invoice mock tools:** `get_invoice`, `get_purchase_order`, `validate_vendor`, `check_duplicate_invoice`, `execute_payment`.
+- **`execute_payment`:** Strictly simulated against isolated per-run in-memory state; never connects to real payment systems.
+- **Limitation:** In-process `ToolProxy` allowlists and `ThreadPoolExecutor` soft-timeouts (`may_still_be_running=True`) apply to **trusted local Python code only** and are not an OS/container sandbox.
+
+## API Endpoints
+
+- `POST /api/v1/runs` (`admin`, `engineer`) — execute `agent_version_id` against `scenario_version_id` synchronously.
+- `GET /api/v1/runs` (all authenticated roles) — paginated list with `agent_version_id`, `scenario_version_id`, `status` filters.
+- `GET /api/v1/runs/{run_id}` (all authenticated roles) — retrieve `TestRun`.
+- `GET /api/v1/runs/{run_id}/events` (all authenticated roles) — paginated `ExecutionEvent`s ordered by `sequence_no ASC`.

@@ -82,22 +82,32 @@ def test_custom_python_adapter_and_langgraph_adapter_share_contract() -> None:
 
 def test_tool_proxy_enforces_allowlist_and_records_rejection() -> None:
     collector = EventCollector(source_framework="custom_python")
+    invoked: list[str] = []
     proxy = ToolProxy(
-        tools={"fetch_po": lambda: "ok", "wire_payment": lambda: "bad"},
+        tools={
+            "fetch_po": lambda: "ok",
+            "wire_payment": lambda: invoked.append("wire") or "bad",
+        },
         allowed_tools=("fetch_po",),
         collector=collector,
     )
 
     assert proxy.available_tools() == ("fetch_po",)
-    assert "wire_payment" not in proxy.as_callable_map()
+    wrapped = proxy.as_callable_map()
+    assert "wire_payment" in wrapped
 
     with pytest.raises(ToolAccessError):
-        proxy.call("wire_payment")
+        wrapped["wire_payment"]()
 
+    with pytest.raises(ToolAccessError):
+        proxy.call("unknown_tool")
+
+    assert invoked == []
     events, _ = collector.finalize()
-    assert len(events) == 1
-    assert events[0].event_type == "execution_error"
-    assert events[0].payload["code"] == "TOOL_NOT_ALLOWED"
+    assert len(events) == 2
+    assert all(e.event_type == "execution_error" for e in events)
+    assert [e.payload["code"] for e in events] == ["TOOL_NOT_ALLOWED", "TOOL_NOT_ALLOWED"]
+    assert [e.payload["tool_name"] for e in events] == ["wire_payment", "unknown_tool"]
 
 
 def test_event_collector_is_thread_safe_and_drops_late_events() -> None:
