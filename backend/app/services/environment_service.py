@@ -19,6 +19,7 @@ from app.execution.environments import (
 from app.models.environment import Environment, EnvironmentVersion
 from app.models.scenario import ScenarioVersion
 from app.schemas.environment import EnvironmentCreateRequest
+from app.services.project_service import require_local_code
 
 
 def _invalid(message: str) -> AppError:
@@ -56,6 +57,7 @@ def create_environment_version(
     settings: Settings,
 ) -> EnvironmentVersion:
     """Record the environment's current code and tools."""
+    require_local_code(db)
     environment = db.scalar(
         select(Environment).where(Environment.id == environment_id).with_for_update()
     )

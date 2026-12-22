@@ -6,7 +6,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, status
 from sqlalchemy.orm import Session
 
-from app.api.dependencies.auth import require_roles
+from app.api.dependencies.auth import require_operator
 from app.database.session import get_db
 from app.models.user import User
 from app.schemas.auth import RoleUpdateRequest, StatusUpdateRequest, UserResponse
@@ -25,7 +25,7 @@ def change_user_role(
     user_id: uuid.UUID,
     payload: RoleUpdateRequest,
     db: Annotated[Session, Depends(get_db)],
-    _admin: Annotated[User, Depends(require_roles("admin"))],
+    _admin: Annotated[User, Depends(require_operator)],
 ) -> User:
     """Update a user's role while protecting the last active administrator."""
     return update_user_role(db, user_id=user_id, new_role=payload.role)
@@ -41,7 +41,7 @@ def change_user_status(
     user_id: uuid.UUID,
     payload: StatusUpdateRequest,
     db: Annotated[Session, Depends(get_db)],
-    _admin: Annotated[User, Depends(require_roles("admin"))],
+    _admin: Annotated[User, Depends(require_operator)],
 ) -> User:
     """Activate or deactivate a user while protecting the last active administrator."""
     return update_user_status(db, user_id=user_id, is_active=payload.is_active)

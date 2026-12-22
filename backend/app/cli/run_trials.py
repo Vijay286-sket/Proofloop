@@ -11,9 +11,11 @@ from sqlalchemy.orm import Session
 
 from app.core.config import enable_agent_code_paths, get_settings
 from app.core.exceptions import AppError
+from app.database.project_scope import use_project
 from app.database.session import create_db_engine, create_session_factory
 from app.models.agent import Agent, AgentVersion
 from app.models.execution import TestRun
+from app.models.project import Project
 from app.models.scenario import Scenario, ScenarioVersion
 from app.models.user import User
 from app.schemas.trial import TrialBatchSummary
@@ -32,6 +34,7 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument("--agent", required=True, help="agent slug")
     parser.add_argument("--version", required=True, help="agent version label, such as v1")
     parser.add_argument("--scenario", required=True, help="scenario slug (uses its newest version)")
+    parser.add_argument("--project", default="default", help="project slug")
     parser.add_argument("--trials", type=_trial_count, default=5)
     parser.add_argument(
         "--min-valid", type=_trial_count, help="valid trials needed (default: all of them)"
@@ -44,6 +47,10 @@ def _find(
     db: Session, args: argparse.Namespace
 ) -> tuple[AgentVersion, ScenarioVersion, User] | str:
     """Look up what was named, or say what is missing."""
+    project = db.scalar(select(Project).where(Project.slug == args.project))
+    if project is None:
+        return f"No project '{args.project}'."
+    use_project(db, project.id)
     version = db.scalar(
         select(AgentVersion)
         .join(Agent)

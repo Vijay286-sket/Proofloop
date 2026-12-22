@@ -23,6 +23,7 @@ from app.models.base import (
     TimestampMixin,
     UUIDPrimaryKeyMixin,
 )
+from app.models.project import project_id_column
 
 if TYPE_CHECKING:
     from app.models.environment import EnvironmentVersion
@@ -33,8 +34,10 @@ class Scenario(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     """Logical evaluation scenario and failure category."""
 
     __tablename__ = "scenarios"
+    __table_args__ = (UniqueConstraint("project_id", "slug", name="uq_scenarios_project_slug"),)
 
-    slug: Mapped[str] = mapped_column(String(100), nullable=False, unique=True)
+    project_id: Mapped[uuid.UUID] = project_id_column()
+    slug: Mapped[str] = mapped_column(String(100), nullable=False)
     name: Mapped[str] = mapped_column(String(200), nullable=False)
     category: Mapped[str] = mapped_column(String(100), nullable=False)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)

@@ -8,14 +8,17 @@ from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.base import Base, CreatedAtMixin, ImmutableRecordMixin, UUIDPrimaryKeyMixin
+from app.models.project import project_id_column
 
 
 class Environment(UUIDPrimaryKeyMixin, CreatedAtMixin, Base):
     """A pretend world that agents can be tested in."""
 
     __tablename__ = "environments"
+    __table_args__ = (UniqueConstraint("project_id", "slug", name="uq_environments_project_slug"),)
 
-    slug: Mapped[str] = mapped_column(String(100), nullable=False, unique=True)
+    project_id: Mapped[uuid.UUID] = project_id_column()
+    slug: Mapped[str] = mapped_column(String(100), nullable=False)
     name: Mapped[str] = mapped_column(String(200), nullable=False)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_by: Mapped[uuid.UUID] = mapped_column(

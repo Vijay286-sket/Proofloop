@@ -5,6 +5,7 @@ import sys
 from sqlalchemy import select
 
 from app.core.config import get_settings
+from app.database.project_scope import DEFAULT_PROJECT_ID, use_project
 from app.database.session import create_db_engine, create_session_factory
 from app.models.agent import Agent, AgentVersion
 from app.models.policy import Policy, PolicyVersion
@@ -31,6 +32,7 @@ def main() -> int:
     session_factory = create_session_factory(engine)
     try:
         with session_factory() as db:
+            use_project(db, DEFAULT_PROJECT_ID)
             actor = db.scalar(
                 select(User).where(User.is_active.is_(True), User.role.in_(["admin", "engineer"]))
             )

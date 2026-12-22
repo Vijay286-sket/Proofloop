@@ -14,14 +14,17 @@ from app.models.base import (
     TimestampMixin,
     UUIDPrimaryKeyMixin,
 )
+from app.models.project import project_id_column
 
 
 class Agent(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     """Logical registered AI agent."""
 
     __tablename__ = "agents"
+    __table_args__ = (UniqueConstraint("project_id", "slug", name="uq_agents_project_slug"),)
 
-    slug: Mapped[str] = mapped_column(String(100), nullable=False, unique=True)
+    project_id: Mapped[uuid.UUID] = project_id_column()
+    slug: Mapped[str] = mapped_column(String(100), nullable=False)
     name: Mapped[str] = mapped_column(String(200), nullable=False)
     domain: Mapped[str] = mapped_column(String(100), nullable=False)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)

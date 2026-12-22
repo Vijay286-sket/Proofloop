@@ -13,6 +13,7 @@ from app.core.config import Settings
 from app.core.exceptions import AppError
 from app.models.agent import Agent, AgentVersion
 from app.schemas.agent import AgentCreateRequest, AgentUpdateRequest, AgentVersionCreateRequest
+from app.services.project_service import require_local_code
 
 
 def create_agent(db: Session, *, payload: AgentCreateRequest, user_id: uuid.UUID) -> Agent:
@@ -85,6 +86,7 @@ def create_agent_version(
 ) -> AgentVersion:
     """Register an immutable agent version with validated entrypoint and redacted config."""
     get_agent_by_id(db, agent_id=agent_id)
+    require_local_code(db)
 
     try:
         validate_entrypoint_format(

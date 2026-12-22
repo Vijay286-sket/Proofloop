@@ -13,6 +13,7 @@ from app.models.environment import Environment, EnvironmentVersion
 from app.models.evaluation import Evaluation, EvaluationResult, EvaluationResultEvidence
 from app.models.execution import ExecutionEvent, TestRun
 from app.models.policy import Policy, PolicyVersion
+from app.models.project import ApiKey, Project, ProjectMember
 from app.models.release_assessment import ReleaseAssessment, ReleaseAssessmentEvaluation
 from app.models.scenario import Scenario, ScenarioVersion, ScenarioVersionPolicy
 from app.models.trial import TrialBatch
@@ -21,6 +22,7 @@ from app.models.user import User
 __all__ = [
     "Agent",
     "AgentVersion",
+    "ApiKey",
     "Base",
     "BusinessImpact",
     "BusinessImpactEvidence",
@@ -36,6 +38,8 @@ __all__ = [
     "ImpactSummaryHead",
     "Policy",
     "PolicyVersion",
+    "Project",
+    "ProjectMember",
     "ReleaseAssessment",
     "ReleaseAssessmentEvaluation",
     "Scenario",

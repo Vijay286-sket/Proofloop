@@ -217,7 +217,11 @@ def load_runnable_versions(
         )
         .where(ScenarioVersion.id == scenario_version_id)
     ).first()
-    if scenario_version is None:
+    # A session without a project, such as the worker's, could otherwise mix two of them.
+    if (
+        scenario_version is None
+        or scenario_version.scenario.project_id != agent_version.agent.project_id
+    ):
         raise AppError(
             code="SCENARIO_VERSION_NOT_FOUND",
             message="Scenario version not found.",
