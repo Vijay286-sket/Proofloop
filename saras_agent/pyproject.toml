@@ -1,0 +1,23 @@
+[project]
+name = "saras-oncall-agents"
+version = "1.0.0"
+description = "Sara's AI on-call team: investigates and repairs website incidents"
+requires-python = ">=3.12"
+dependencies = [
+    "httpx>=0.27.0,<1.0.0",
+    "langgraph>=1.3.5,<2.0.0",
+    "langchain-core>=1.9.5,<2.0.0",
+    "langchain-openrouter>=0.3.1,<0.4.0",
+    "pydantic>=2.9.0,<3.0.0",
+    "python-dotenv>=1.0.0,<2.0.0",
+]
+
+[dependency-groups]
+dev = ["pytest>=8.3.0,<9.0.0"]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+pythonpath = [".."]
+testpaths = ["tests"]
