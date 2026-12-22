@@ -38,7 +38,7 @@ export default function OverviewPage() {
     setLoading(true);
     setError(null);
     Promise.all([
-      apiRequest<{ items: AgentItem[] }>("/api/v1/agents?limit=100", { token }),
+      apiRequest<AgentItem[]>("/api/v1/agents", { token }),
       apiRequest<{ items: ScenarioItem[] }>("/api/v1/scenarios?limit=100", { token }),
       apiRequest<{ items: TestRunItem[] }>("/api/v1/runs?limit=100", { token }),
       apiRequest<EvaluationItem[]>("/api/v1/evaluations?limit=100", { token }),
@@ -47,7 +47,7 @@ export default function OverviewPage() {
       }),
     ])
       .then(([ag, sc, rn, ev, rel]) => {
-        setAgents(ag.items || []);
+        setAgents(ag || []);
         setScenarios(sc.items || []);
         setRuns(rn.items || []);
         setEvaluations(ev || []);
@@ -206,7 +206,7 @@ export default function OverviewPage() {
                           </td>
                           <td className="px-3 py-2 tabular-nums text-slate-700">
                             {ev.score !== null && ev.score !== undefined
-                              ? `${Math.round(ev.score * 100)}%`
+                              ? `${Math.round(ev.score)}%`
                               : "—"}
                           </td>
                           <td className="px-3 py-2">

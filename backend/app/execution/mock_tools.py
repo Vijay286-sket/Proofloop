@@ -101,6 +101,10 @@ class MockToolEnvironment:
             "execute_payment": self.execute_payment,
         }
 
+    def snapshot(self) -> dict[str, Any]:
+        """Return a copy of the whole simulated state."""
+        return copy.deepcopy(self._state)
+
     def snapshot_actions(self) -> dict[str, Any]:
         """Return a safe summary of simulated actions performed during the run."""
         return {

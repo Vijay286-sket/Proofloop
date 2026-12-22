@@ -17,6 +17,8 @@ class ReleaseThresholdsConfig(BaseModel):
     allow_advisory_failures: bool = True
     require_current_impact_summaries: bool = True
     forbidden_tool_blocks_release: bool = True
+    # For trial batches. None means every planned trial must be valid.
+    min_valid_trials: int | None = Field(default=None, ge=1)
 
 
 class ReleaseAssessmentCreateRequest(BaseModel):

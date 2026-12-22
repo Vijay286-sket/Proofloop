@@ -1,5 +1,7 @@
 """Controlled agent execution orchestration and trace persistence service."""
 
+import json
+import logging
 import uuid
 from datetime import UTC, datetime
 from typing import Any
@@ -13,10 +15,13 @@ from app.agents.redaction import redact_sensitive_data, sanitize_error_message
 from app.agents.registry import get_adapter
 from app.core.config import Settings
 from app.core.exceptions import AppError
-from app.execution.mock_tools import MockToolEnvironment
+from app.execution.environments import InvoiceWorld, World
 from app.models.agent import AgentVersion
 from app.models.execution import ExecutionEvent, TestRun
 from app.models.scenario import ScenarioVersion
+from app.services.environment_service import open_world
+
+logger = logging.getLogger("proofloop.execution")
 
 _TERMINAL_RUN_STATUSES: frozenset[str] = frozenset({"completed", "failed", "timed_out"})
 
@@ -57,6 +62,11 @@ def _build_execution_metadata(
         "prompt_hash": agent_version.prompt_hash,
         "config_snapshot": safe_config if isinstance(safe_config, dict) else {},
         "allowed_tools": list(allowed_tools),
+        "environment_version_id": (
+            str(scenario_version.environment_version_id)
+            if scenario_version.environment_version_id
+            else None
+        ),
     }
     if result is not None:
         metadata.update(
@@ -83,6 +93,7 @@ def _persist_run_events(db: Session, *, run_id: uuid.UUID, result: AgentExecutio
                 sequence_no=dumped["sequence_no"],
                 event_type=dumped["event_type"],
                 source_framework=dumped["source_framework"],
+                actor=dumped["actor"],
                 payload=dumped["payload"],
                 observed_at=dumped["observed_at"],
             )
@@ -97,7 +108,8 @@ def finalize_test_run(
     agent_version: AgentVersion,
     scenario_version: ScenarioVersion,
     allowed_tools: tuple[str, ...],
-    mock_actions: dict[str, Any],
+    mock_actions: dict[str, Any] | None,
+    final_state: dict[str, Any] | None = None,
 ) -> TestRun:
     """Finalize a TestRun and persist its trace events exactly once."""
     run = db.scalars(select(TestRun).where(TestRun.id == run_id).with_for_update()).first()
@@ -131,6 +143,9 @@ def finalize_test_run(
         run.output_payload = result.output_payload
         run.error_summary = result.error.model_dump() if result.error is not None else None
         run.execution_metadata = exec_meta
+        run.final_state = final_state
+        if result.error is not None and result.error.provider_outage:
+            run.invalid_reason = f"Model provider unavailable ({result.error.error_type})"[:200]
         run.completed_at = completed_at
         db.commit()
     except Exception as exc:
@@ -158,6 +173,20 @@ def finalize_test_run(
     return run
 
 
+def _read_final_state(world: World, *, max_bytes: int) -> dict[str, Any] | None:
+    """Read how the world ended. None means unknown, which blocks any check that needs it."""
+    try:
+        state = redact_sensitive_data(world.snapshot())
+        if len(json.dumps(state, allow_nan=False).encode()) <= max_bytes:
+            return state
+        logger.warning("Final state not recorded: too large")
+    except Exception as exc:  # noqa: BLE001 - a broken environment must not lose the run
+        logger.warning(
+            "Final state not recorded: unreadable", extra={"error_type": type(exc).__name__}
+        )
+    return None
+
+
 def execute_test_run(
     db: Session,
     *,
@@ -165,6 +194,8 @@ def execute_test_run(
     scenario_version_id: uuid.UUID,
     triggered_by: uuid.UUID,
     settings: Settings,
+    batch_id: uuid.UUID | None = None,
+    trial_number: int | None = None,
 ) -> TestRun:
     """Validate immutable versions, execute agent in isolated mock env, and persist trace."""
     agent_version = db.scalars(
@@ -187,7 +218,10 @@ def execute_test_run(
 
     scenario_version = db.scalars(
         select(ScenarioVersion)
-        .options(joinedload(ScenarioVersion.scenario))
+        .options(
+            joinedload(ScenarioVersion.scenario),
+            joinedload(ScenarioVersion.environment_version),
+        )
         .where(ScenarioVersion.id == scenario_version_id)
     ).first()
     if scenario_version is None:
@@ -205,8 +239,8 @@ def execute_test_run(
 
     adapter = get_adapter(agent_version.adapter_type, settings=settings)
 
-    mock_env = MockToolEnvironment(scenario_version.mock_state_seed)
-    tool_map = mock_env.as_tool_map()
+    world = open_world(scenario_version, settings=settings)
+    tool_map = world.tool_map()
     allowed_tools = _derive_allowed_tools(
         registered_tools=tuple(tool_map.keys()),
         expected_tools=scenario_version.expected_tools,
@@ -218,6 +252,8 @@ def execute_test_run(
         scenario_version_id=scenario_version.id,
         triggered_by=triggered_by,
         status="pending",
+        batch_id=batch_id,
+        trial_number=trial_number,
         execution_metadata=_build_execution_metadata(
             agent_version=agent_version,
             scenario_version=scenario_version,
@@ -243,13 +279,18 @@ def execute_test_run(
             agent_version_id=agent_version.id,
             version_label=agent_version.version_label,
             entrypoint=agent_version.entrypoint,
-            timeout_seconds=settings.default_agent_timeout_seconds,
+            timeout_seconds=(
+                scenario_version.timeout_seconds or settings.default_agent_timeout_seconds
+            ),
             max_payload_bytes=settings.max_trace_payload_bytes,
             allowed_tools=allowed_tools,
             tools=tool_map,
+            snapshot=world.snapshot,
             config_snapshot=agent_version.config_snapshot,
         )
         result = adapter.execute(agent_input, context)
+        # An agent that timed out may still be running. Its late actions must not count.
+        world.close()
     except Exception as exc:
         db.rollback()
         # Defensive fallback: never leave a TestRun stuck in 'running'.
@@ -276,7 +317,8 @@ def execute_test_run(
         agent_version=agent_version,
         scenario_version=scenario_version,
         allowed_tools=allowed_tools,
-        mock_actions=mock_env.snapshot_actions(),
+        mock_actions=world.actions() if isinstance(world, InvoiceWorld) else None,
+        final_state=_read_final_state(world, max_bytes=settings.max_final_state_bytes),
     )
 
 

@@ -29,10 +29,11 @@ ProofLoop/
 │   ├── pyproject.toml                              # Backend dependencies & tool config (uv)
 │   ├── uv.lock                                     # Locked Python dependency versions
 │   ├── requirements.txt                            # Pinned production requirements (exported from uv.lock)
-│   ├── alembic/                                    # Database migrations (head: aa199ae4b319)
+│   ├── alembic/                                    # Database migrations (head: b594d8064aaa)
 │   ├── app/                                        # FastAPI app, models, impact engine, services, routes, CLI
 │   ├── demo_agents/                                # Trusted local invoice demo agents (v1 & v2-regressed)
-│   └── tests/                                      # Unit, integration, concurrency & E2E tests (104 tests)
+│   └── tests/                                      # Unit, integration, concurrency & E2E tests
+├── saras_agent/                                    # Sample AI on-call team, tested end to end with ProofLoop
 └── frontend/
     ├── Dockerfile                                  # Next.js standalone container image
     ├── package.json                                # Next.js 15, React 19, Tailwind CSS, Recharts
@@ -52,23 +53,29 @@ ProofLoop/
 
 ## Quick Start with Docker Compose (Recommended)
 
-1. Build and start PostgreSQL, FastAPI backend (runs `alembic upgrade head` automatically), Next.js frontend, and Nginx:
+1. Copy `.env.example` to `.env` and set `JWT_SECRET_KEY` to a random value. Docker Compose refuses to start without it:
+   ```powershell
+   Copy-Item .env.example .env
+   python -c "import secrets; print(secrets.token_urlsafe(48))"
+   ```
+
+2. Build and start PostgreSQL, FastAPI backend (runs `alembic upgrade head` automatically), Next.js frontend, and Nginx:
    ```powershell
    docker compose up --build -d
    docker compose ps
    ```
 
-2. Bootstrap the first administrator interactively (never pass passwords as CLI arguments):
+3. Bootstrap the first administrator interactively (never pass passwords as CLI arguments):
    ```powershell
    docker compose exec -it backend uv run --no-sync python -m app.cli.bootstrap_admin
    ```
 
-3. *(Optional)* Seed the built-in Invoice Processing client demo (`v1.0.0` compliant vs `v2.0.0-regressed`, `₹1,20,000` invoice vs `₹90,000` PO, `₹30,000.00` simulated excess exposure, and `ready` vs `not_recommended` release assessments):
+4. *(Optional)* Seed the built-in Invoice Processing client demo (`v1.0.0` compliant vs `v2.0.0-regressed`, `₹1,20,000` invoice vs `₹90,000` PO, `₹30,000.00` simulated excess exposure, and `ready` vs `not_recommended` release assessments):
    ```powershell
    docker compose exec -T backend uv run --no-sync python -m app.cli.seed_demo
    ```
 
-4. Access the running platform:
+5. Access the running platform:
    - **Frontend UI (via Nginx):** `http://localhost`
    - **Backend Health:** `http://localhost:8000/health` and `http://localhost:8000/api/v1/health`
    - **Swagger API Docs:** `http://localhost:8000/docs`
@@ -135,6 +142,8 @@ npm run build
 - **Auth & Admin:** `POST /api/v1/auth/register`, `POST /api/v1/auth/login`, `GET /api/v1/auth/me`, `PATCH /api/v1/admin/users/{user_id}/role`, `PATCH /api/v1/admin/users/{user_id}/status`
 - **Agent Registry:** `POST/GET /api/v1/agents`, `GET/PATCH /api/v1/agents/{agent_id}`, `POST/GET /api/v1/agents/{agent_id}/versions`, `GET /api/v1/agents/{agent_id}/versions/{version_id}`
 - **Scenarios:** `POST/GET /api/v1/scenarios`, `GET/PATCH /api/v1/scenarios/{scenario_id}`, `POST/GET /api/v1/scenarios/{scenario_id}/versions`, `GET /api/v1/scenarios/{scenario_id}/versions/{version_id}/policies`
+- **Environments:** `POST/GET /api/v1/environments`, `POST /api/v1/environments/{environment_id}/versions`
+- **Trial Batches (read-only, started with `python -m app.cli.run_trials`):** `GET /api/v1/trial-batches`, `GET /api/v1/trial-batches/{batch_id}`
 - **Execution & Traces:** `POST/GET /api/v1/runs`, `GET /api/v1/runs/{run_id}`, `GET /api/v1/runs/{run_id}/events`
 - **Evaluations:** `POST/GET /api/v1/evaluations`, `GET /api/v1/evaluations/{evaluation_id}`, `GET .../results`, `GET .../evidence`
 - **Business Impact & Aggregation:** `POST /api/v1/impacts/evaluations/{evaluation_id}/calculate`, `GET /api/v1/impacts/runs/{test_run_id}`, `GET /api/v1/impacts/{impact_id}`, `GET /api/v1/impacts/groups/{impact_group_id}/history`, `POST /api/v1/impacts/{impact_id}/recalculate`, `GET/POST .../transactions/{transaction_key}/summary(/rebuild)`, `GET/POST .../evaluations/{evaluation_id}/summary(/rebuild)`, `GET .../summary/history`

@@ -29,13 +29,13 @@ export default function AgentsPage() {
     setLoading(true);
     try {
       const [res, runsRes] = await Promise.all([
-        apiRequest<{ items: AgentItem[] }>("/api/v1/agents?limit=100", { token }),
+        apiRequest<AgentItem[]>("/api/v1/agents", { token }),
         apiRequest<{ items: TestRunItem[] }>("/api/v1/runs?limit=100", { token }),
       ]);
-      setAgents(res.items || []);
+      setAgents(res);
       setRuns(runsRes.items || []);
-      if (res.items?.length && !selectedAgent) {
-        setSelectedAgent(res.items[0]);
+      if (res.length && !selectedAgent) {
+        setSelectedAgent(res[0]);
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load agents");
@@ -50,11 +50,8 @@ export default function AgentsPage() {
 
   useEffect(() => {
     if (!token || !selectedAgent) return;
-    apiRequest<{ items: AgentVersionItem[] }>(
-      `/api/v1/agents/${selectedAgent.id}/versions?limit=50`,
-      { token },
-    )
-      .then((res) => setVersions(res.items || []))
+    apiRequest<AgentVersionItem[]>(`/api/v1/agents/${selectedAgent.id}/versions`, { token })
+      .then((res) => setVersions(res))
       .catch((err) => setError(err instanceof Error ? err.message : "Failed to load versions"));
   }, [token, selectedAgent]);
 

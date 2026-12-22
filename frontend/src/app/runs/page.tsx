@@ -18,8 +18,10 @@ export default function RunsPage() {
   const [runs, setRuns] = useState<TestRunItem[]>([]);
   const [selectedRun, setSelectedRun] = useState<TestRunItem | null>(null);
   const [events, setEvents] = useState<ExecutionEventItem[]>([]);
-  const [agentVersions, setAgentVersions] = useState<AgentVersionItem[]>([]);
-  const [scenarioVersions, setScenarioVersions] = useState<ScenarioVersionItem[]>([]);
+  const [agentVersions, setAgentVersions] = useState<(AgentVersionItem & { agentName: string })[]>([]);
+  const [scenarioVersions, setScenarioVersions] = useState<
+    (ScenarioVersionItem & { scenarioName: string })[]
+  >([]);
   const [selectedAvId, setSelectedAvId] = useState("");
   const [selectedSvId, setSelectedSvId] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -34,14 +36,13 @@ export default function RunsPage() {
       })
       .catch((err) => setError(err instanceof Error ? err.message : "Failed to load runs"));
 
-    apiRequest<{ items: AgentItem[] }>("/api/v1/agents?limit=50", { token }).then(async (ag) => {
-      const avs: AgentVersionItem[] = [];
-      for (const a of ag.items || []) {
-        const vRes = await apiRequest<{ items: AgentVersionItem[] }>(
-          `/api/v1/agents/${a.id}/versions?limit=20`,
-          { token },
-        );
-        avs.push(...(vRes.items || []));
+    apiRequest<AgentItem[]>("/api/v1/agents", { token }).then(async (ag) => {
+      const avs: (AgentVersionItem & { agentName: string })[] = [];
+      for (const a of ag) {
+        const vRes = await apiRequest<AgentVersionItem[]>(`/api/v1/agents/${a.id}/versions`, {
+          token,
+        });
+        avs.push(...vRes.map((v) => ({ ...v, agentName: a.name })));
       }
       setAgentVersions(avs);
       if (avs.length) setSelectedAvId(avs[0].id);
@@ -49,13 +50,13 @@ export default function RunsPage() {
 
     apiRequest<{ items: ScenarioItem[] }>("/api/v1/scenarios?limit=50", { token }).then(
       async (sc) => {
-        const svs: ScenarioVersionItem[] = [];
+        const svs: (ScenarioVersionItem & { scenarioName: string })[] = [];
         for (const s of sc.items || []) {
           const vRes = await apiRequest<{ items: ScenarioVersionItem[] }>(
             `/api/v1/scenarios/${s.id}/versions?limit=20`,
             { token },
           );
-          svs.push(...(vRes.items || []));
+          svs.push(...(vRes.items || []).map((v) => ({ ...v, scenarioName: s.name })));
         }
         setScenarioVersions(svs);
         if (svs.length) setSelectedSvId(svs[0].id);
@@ -128,7 +129,7 @@ export default function RunsPage() {
             >
               {agentVersions.map((av) => (
                 <option key={av.id} value={av.id}>
-                  {av.version_label} ({av.adapter_type})
+                  {av.agentName} {av.version_label}
                 </option>
               ))}
             </select>
@@ -144,7 +145,7 @@ export default function RunsPage() {
             >
               {scenarioVersions.map((sv) => (
                 <option key={sv.id} value={sv.id}>
-                  v{sv.version_number} ({sv.id.slice(0, 8)})
+                  {sv.scenarioName} v{sv.version_number}
                 </option>
               ))}
             </select>
@@ -237,6 +238,9 @@ export default function RunsPage() {
                             #{ev.sequence_no}
                           </span>
                           <span className="font-semibold text-slate-900">{ev.event_type}</span>
+                          <span className="text-[11px] text-slate-700">
+                            by {ev.actor ?? "not recorded"}
+                          </span>
                           <span className="text-[11px] text-slate-500">
                             ({ev.source_framework})
                           </span>

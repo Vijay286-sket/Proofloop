@@ -24,6 +24,11 @@ from app.agents.redaction import (
 )
 from app.agents.tool_proxy import ToolProxy
 
+# Bad key, no credit, blocked, timed out, rate limited.
+_OUTAGE_STATUS_CODES = frozenset({401, 402, 403, 408, 429})
+# Raised by httpx and the OpenRouter client. Matched by name to avoid depending on either.
+_NETWORK_FAILURES = frozenset({"TransportError", "NoResponseError"})
+
 _ENTRYPOINT_PATTERN = re.compile(
     r"^[a-zA-Z_][a-zA-Z0-9_]*(\.[a-zA-Z_][a-zA-Z0-9_]*)*:[a-zA-Z_][a-zA-Z0-9_]*$"
 )
@@ -71,6 +76,27 @@ def load_trusted_entrypoint(entrypoint: str, *, allowed_prefixes: list[str]) -> 
     return getattr(module, attr_name)
 
 
+def is_provider_outage(exc: BaseException) -> bool:
+    """Tell a failing model provider apart from a failing agent.
+
+    Looks through the chain of causes for a network failure, or an HTTP error that the agent
+    could not have prevented. A rejected request (such as 400) still counts against the agent.
+    """
+    seen: set[int] = set()
+    current: BaseException | None = exc
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        response = getattr(current, "response", None)
+        code = getattr(current, "status_code", None) or getattr(response, "status_code", None)
+        if isinstance(code, int):
+            if code in _OUTAGE_STATUS_CODES or code >= 500:
+                return True
+        elif _NETWORK_FAILURES & {cls.__name__ for cls in type(current).__mro__}:
+            return True
+        current = current.__cause__ or current.__context__
+    return False
+
+
 class BaseAgentAdapter(ABC):
     """Abstract base class enforcing normalized contracts and soft-timeout semantics."""
 
@@ -79,6 +105,10 @@ class BaseAgentAdapter(ABC):
 
     def __init__(self, *, allowed_entrypoint_prefixes: list[str]) -> None:
         self._allowed_prefixes = list(allowed_entrypoint_prefixes)
+
+    def current_actor(self) -> str | None:
+        """Name the agent acting right now, or None when the framework does not say."""
+        return None
 
     @abstractmethod
     def _run_framework(
@@ -106,6 +136,8 @@ class BaseAgentAdapter(ABC):
             tools=context.tools,
             allowed_tools=context.allowed_tools,
             collector=collector,
+            snapshot=context.snapshot,
+            current_actor=self.current_actor,
         )
 
         collector.record(
@@ -229,6 +261,7 @@ class BaseAgentAdapter(ABC):
                     code="AGENT_EXECUTION_ERROR",
                     message=safe_message,
                     error_type=type(exc).__name__,
+                    provider_outage=is_provider_outage(exc),
                 ),
                 metadata=ExecutionMetadata(
                     adapter_type=self.adapter_type,

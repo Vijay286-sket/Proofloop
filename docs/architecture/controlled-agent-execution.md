@@ -17,6 +17,7 @@ Phase 6 orchestrates controlled execution of registered `AgentVersion`s against 
 
 - **Registered invoice mock tools:** `get_invoice`, `get_purchase_order`, `validate_vendor`, `check_duplicate_invoice`, `execute_payment`.
 - **`execute_payment`:** Strictly simulated against isolated per-run in-memory state; never connects to real payment systems.
+- **Blocked calls:** A `TOOL_NOT_ALLOWED` event records the tool name and the redacted arguments the agent tried to use. Arguments are size-limited separately, so an oversized call cannot hide the attempt.
 - **Limitation:** In-process `ToolProxy` allowlists and `ThreadPoolExecutor` soft-timeouts (`may_still_be_running=True`) apply to **trusted local Python code only** and are not an OS/container sandbox.
 
 ## API Endpoints

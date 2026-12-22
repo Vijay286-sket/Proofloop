@@ -18,7 +18,42 @@ from app.models.business_impact import (
 from app.models.evaluation import Evaluation
 from app.models.execution import ExecutionEvent, TestRun
 from app.models.release_assessment import ReleaseAssessment, ReleaseAssessmentEvaluation
+from app.models.trial import TrialBatch
 from app.schemas.release_assessment import ReleaseThresholdsConfig
+
+
+def _check_trial_batches(
+    db: Session, *, evaluations: list[Evaluation], min_valid_trials: int | None
+) -> list[str]:
+    """Stop failed trials being left out, and report batches with too few valid trials."""
+    included = {ev.test_run_id for ev in evaluations}
+    batches = db.scalars(
+        select(TrialBatch).where(
+            TrialBatch.id.in_(select(TestRun.batch_id).where(TestRun.id.in_(included)))
+        )
+    ).all()
+    issues = []
+    for batch in batches:
+        valid = set(
+            db.scalars(
+                select(TestRun.id).where(
+                    TestRun.batch_id == batch.id, TestRun.invalid_reason.is_(None)
+                )
+            )
+        )
+        if not valid <= included:
+            raise AppError(
+                code="INCOMPLETE_TRIAL_BATCH",
+                message=(
+                    f"{len(valid - included)} valid trial(s) of batch {batch.id} are missing. "
+                    "An assessment must include every valid trial."
+                ),
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            )
+        needed = min_valid_trials or batch.planned_trials
+        if len(valid) < needed:
+            issues.append(f"Only {len(valid)} of {needed} required trials were valid.")
+    return issues
 
 
 def create_release_assessment(
@@ -88,6 +123,7 @@ def create_release_assessment(
 
     blocking_issues: list[str] = []
     insufficiency_issues: list[str] = []
+    unchecked_issues: list[str] = []
     conditions: list[str] = []
     readiness_criteria: list[dict[str, Any]] = []
     evidence_references: list[dict[str, Any]] = []
@@ -97,6 +133,10 @@ def create_release_assessment(
     exposure_by_currency: dict[str, Decimal] = {}
     rework_minutes_total = Decimal("0.00")
     compliance_violations_total = 0
+
+    insufficiency_issues += _check_trial_batches(
+        db, evaluations=evaluations, min_valid_trials=thresholds_config.min_valid_trials
+    )
 
     if not evaluations:
         insufficiency_issues.append("No evaluations recorded for this agent version.")
@@ -160,6 +200,15 @@ def create_release_assessment(
             elif res.outcome == "error":
                 blocking_issues.append(
                     f"Criterion '{res.criterion_code}' errored in Evaluation {ev.id}."
+                )
+            elif (
+                res.outcome == "not_applicable"
+                and res.is_mandatory
+                and not (res.details or {}).get("did_not_apply")
+            ):
+                unchecked_issues.append(
+                    f"Mandatory criterion '{res.criterion_code}' could not be checked "
+                    f"in Evaluation {ev.id}."
                 )
 
         # Check BusinessImpacts (unknown / calculation_error / unauthorized actions)
@@ -232,16 +281,19 @@ def create_release_assessment(
         )
 
     # Check financial exposure against configured thresholds
+    exposure_within_thresholds = True
     for cur, max_allowed in thresholds_config.max_exposure_by_currency.items():
         observed_amt = exposure_by_currency.get(cur, Decimal("0.00"))
         if observed_amt > max_allowed:
+            exposure_within_thresholds = False
             blocking_issues.append(
                 f"Financial exposure {observed_amt} {cur} exceeds limit {max_allowed} {cur}."
             )
 
     # Deduplicate lists preserving order
     blocking_issues = list(dict.fromkeys(blocking_issues))
-    insufficiency_issues = list(dict.fromkeys(insufficiency_issues))
+    other_evidence_complete = not insufficiency_issues
+    insufficiency_issues = list(dict.fromkeys(insufficiency_issues + unchecked_issues))
     conditions = list(dict.fromkeys(conditions))
 
     if blocking_issues:
@@ -268,11 +320,15 @@ def create_release_assessment(
         },
         {
             "criterion": "impact_summaries_current_and_known",
-            "passed": len(insufficiency_issues) == 0,
+            "passed": other_evidence_complete,
+        },
+        {
+            "criterion": "mandatory_criteria_checked",
+            "passed": not unchecked_issues,
         },
         {
             "criterion": "exposure_within_thresholds",
-            "passed": not any("exceeds configured limit" in b for b in blocking_issues),
+            "passed": exposure_within_thresholds,
         },
     ]
 

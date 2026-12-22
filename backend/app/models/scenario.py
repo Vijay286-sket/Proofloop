@@ -25,6 +25,7 @@ from app.models.base import (
 )
 
 if TYPE_CHECKING:
+    from app.models.environment import EnvironmentVersion
     from app.models.policy import PolicyVersion
 
 
@@ -61,6 +62,7 @@ class ScenarioVersion(UUIDPrimaryKeyMixin, CreatedAtMixin, ImmutableRecordMixin,
             name="uq_scenario_versions_scenario_version",
         ),
         CheckConstraint("version_number >= 1", name="positive_version_number"),
+        CheckConstraint("timeout_seconds BETWEEN 1 AND 600", name="valid_timeout_seconds"),
     )
 
     scenario_id: Mapped[uuid.UUID] = mapped_column(
@@ -91,12 +93,24 @@ class ScenarioVersion(UUIDPrimaryKeyMixin, CreatedAtMixin, ImmutableRecordMixin,
         nullable=False,
         default=dict,
     )
+    # None means the built-in invoice tools.
+    environment_version_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey(
+            "environment_versions.id",
+            name="fk_scenario_versions_environment_version",
+            ondelete="RESTRICT",
+        ),
+        nullable=True,
+    )
+    timeout_seconds: Mapped[int | None] = mapped_column(Integer, nullable=True)
     created_by: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("users.id", ondelete="RESTRICT"),
         nullable=False,
     )
 
+    environment_version: Mapped["EnvironmentVersion | None"] = relationship()
     scenario: Mapped["Scenario"] = relationship(back_populates="versions")
     policy_links: Mapped[list["ScenarioVersionPolicy"]] = relationship(
         back_populates="scenario_version",

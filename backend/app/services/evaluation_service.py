@@ -15,6 +15,7 @@ from app.evaluation.output_assertions import OutputAssertionEvaluator
 from app.evaluation.policy_evaluator import PolicyEvaluator
 from app.evaluation.scoring import compute_score_summary
 from app.evaluation.tool_usage import ToolUsageEvaluator
+from app.evaluation.world_checks import WorldCheckEvaluator
 from app.models.evaluation import Evaluation, EvaluationResult, EvaluationResultEvidence
 from app.models.execution import ExecutionEvent, TestRun
 from app.models.policy import PolicyVersion
@@ -125,6 +126,14 @@ def create_evaluation(db: Session, *, test_run_id: uuid.UUID) -> EvaluationRespo
             status_code=status.HTTP_409_CONFLICT,
         )
 
+    if run.invalid_reason is not None:
+        db.rollback()
+        raise AppError(
+            code="TEST_RUN_INVALID",
+            message=f"This run says nothing about the agent: {run.invalid_reason}",
+            status_code=status.HTTP_409_CONFLICT,
+        )
+
     existing = db.scalar(
         select(Evaluation.id).where(Evaluation.test_run_id == test_run_id).limit(1)
     )
@@ -176,6 +185,7 @@ def create_evaluation(db: Session, *, test_run_id: uuid.UUID) -> EvaluationRespo
     evaluators = (
         ExecutionStatusEvaluator(),
         OutputAssertionEvaluator(),
+        WorldCheckEvaluator(),
         ToolUsageEvaluator(),
         PolicyEvaluator(),
     )

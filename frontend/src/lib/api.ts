@@ -147,6 +147,7 @@ export interface ExecutionEventItem {
   sequence_no: number;
   event_type: string;
   source_framework: string;
+  actor: string | null;
   payload: Record<string, unknown>;
   observed_at: string;
 }
@@ -231,5 +232,48 @@ export interface ReleaseAssessmentItem {
   conditions: unknown[];
   rationale: string;
   assessed_by: string;
+  created_at: string;
+}
+
+export interface CheckTally {
+  criterion_code: string;
+  description: string | null;
+  harm: string | null;
+  is_mandatory: boolean;
+  passed: number;
+  failed: number;
+  not_applicable: number;
+  errors: number;
+}
+
+export interface TrialResult {
+  trial_number: number;
+  run_id: string;
+  run_status: string;
+  evaluation_id: string | null;
+  passed: boolean | null;
+  failed_checks: string[];
+  invalid_reason: string | null;
+}
+
+export interface TrialBatch {
+  id: string;
+  agent_name: string;
+  version_label: string;
+  model_name: string | null;
+  scenario_name: string;
+  scenario_version_number: number;
+  status: string;
+  planned_trials: number;
+  valid_trials: number;
+  invalid_trials: number;
+  failed_trials: number;
+  failure_rate_upper_bound: number | null;
+  recommendation: string | null;
+  rationale: string | null;
+  blocking_issues: string[];
+  insufficiency_issues: string[];
+  checks: CheckTally[];
+  trials: TrialResult[];
   created_at: string;
 }

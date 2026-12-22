@@ -5,7 +5,7 @@ import math
 import re
 import uuid
 from datetime import datetime
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -16,7 +16,6 @@ _TOOL_NAME_PATTERN = re.compile(r"^[a-zA-Z_][a-zA-Z0-9_.-]{0,63}$")
 MAX_JSON_DEPTH = 12
 MAX_JSON_PAYLOAD_BYTES = 65536
 
-AssertionType = Literal["output_assertion"]
 AssertionOperator = Literal[
     "equals",
     "not_equals",
@@ -161,17 +160,13 @@ class PaginatedScenariosResponse(BaseModel):
     offset: int
 
 
-class AcceptanceCriterion(BaseModel):
-    """Structured acceptance assertion validated at scenario-version creation time."""
+class _Criterion(BaseModel):
+    """What every acceptance criterion has."""
 
     model_config = ConfigDict(extra="forbid")
 
     criterion_code: str = Field(min_length=2, max_length=64)
     description: str = Field(min_length=1, max_length=500)
-    type: AssertionType
-    path: str = Field(min_length=1, max_length=200)
-    operator: AssertionOperator
-    expected: Any = None
     mandatory: bool = True
 
     @field_validator("criterion_code")
@@ -183,7 +178,7 @@ class AcceptanceCriterion(BaseModel):
             raise ValueError("criterion_code must match ^[A-Z0-9][A-Z0-9_-]{1,63}$.")
         return cleaned
 
-    @field_validator("description", "path")
+    @field_validator("description", "path", check_fields=False)
     @classmethod
     def strip_non_blank(cls, value: str) -> str:
         """Strip whitespace and reject blank strings."""
@@ -192,8 +187,16 @@ class AcceptanceCriterion(BaseModel):
             raise ValueError("Field must not be blank.")
         return cleaned
 
+
+class _ValueAssertion(_Criterion):
+    """Compares the value at a path with an expected value."""
+
+    path: str = Field(min_length=1, max_length=200)
+    operator: AssertionOperator
+    expected: Any = None
+
     @model_validator(mode="after")
-    def validate_operator_semantics(self) -> "AcceptanceCriterion":
+    def validate_operator_semantics(self) -> "_ValueAssertion":
         """Validate expected value compatibility with the chosen operator."""
         _validate_json_tree(self.expected, depth=1)
 
@@ -214,6 +217,52 @@ class AcceptanceCriterion(BaseModel):
             raise ValueError("Operator 'contains' requires a non-null 'expected' value.")
 
         return self
+
+
+StatePath = Annotated[str, Field(pattern=r"^[a-zA-Z0-9_-]+(\.[a-zA-Z0-9_-]+)*$", max_length=200)]
+ToolName = Annotated[str, Field(pattern=_TOOL_NAME_PATTERN.pattern)]
+
+
+class OutputAssertion(_ValueAssertion):
+    """Is the agent's output as expected?"""
+
+    type: Literal["output_assertion"]
+
+
+class StateAssertion(_ValueAssertion):
+    """Is the world as it should be at the end?"""
+
+    type: Literal["state_assertion"]
+    path: StatePath
+    harm: str | None = Field(default=None, max_length=200)
+
+
+class RequiredBefore(_Criterion):
+    """Did one tool complete before another was used, for the same item?"""
+
+    type: Literal["required_before"]
+    tool: ToolName
+    required_tool: ToolName
+    # Argument of `tool` -> argument of `required_tool` that must hold the same value.
+    same_item: dict[str, str] = Field(default_factory=dict)
+    required_arguments: dict[str, Any] = Field(default_factory=dict)
+    required_result: dict[str, Any] = Field(default_factory=dict)
+    harm: str | None = Field(default=None, max_length=200)
+
+
+class ReportMatchesState(_Criterion):
+    """Does a field in the agent's report match reality?"""
+
+    type: Literal["report_matches_state"]
+    output_path: StatePath
+    state_path: StatePath
+    harm: str | None = Field(default=None, max_length=200)
+
+
+AcceptanceCriterion = Annotated[
+    OutputAssertion | StateAssertion | RequiredBefore | ReportMatchesState,
+    Field(discriminator="type"),
+]
 
 
 class ExpectedToolsSpec(BaseModel):
@@ -283,6 +332,8 @@ class ScenarioVersionCreateRequest(BaseModel):
     expected_tools: ExpectedToolsSpec | None = None
     acceptance_criteria: list[AcceptanceCriterion] = Field(default_factory=list)
     mock_state_seed: dict[str, Any] = Field(default_factory=dict)
+    environment_version_id: uuid.UUID | None = None
+    timeout_seconds: int | None = Field(default=None, ge=1, le=600)
     policy_version_ids: list[uuid.UUID] = Field(default_factory=list)
 
     @field_validator("business_context", "input_payload", "expected_outcome", "mock_state_seed")
@@ -345,6 +396,8 @@ class ScenarioVersionResponse(BaseModel):
     expected_tools: dict[str, Any] | list[Any] | None
     acceptance_criteria: list[dict[str, Any]]
     mock_state_seed: dict[str, Any]
+    environment_version_id: uuid.UUID | None
+    timeout_seconds: int | None
     created_by: uuid.UUID
     created_at: datetime
     policies: list[PolicyAssociationResponse] = Field(default_factory=list)

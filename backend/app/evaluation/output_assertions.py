@@ -7,6 +7,8 @@ from typing import Any
 from app.evaluation.contracts import BaseEvaluator, CriterionEvaluation, EvaluationContext
 
 _MISSING = object()
+# Judged by WorldCheckEvaluator.
+OTHER_CHECK_TYPES = frozenset({"state_assertion", "required_before", "report_matches_state"})
 _SAFE_SEGMENT_PATTERN = re.compile(r"^[a-zA-Z0-9_-]+$")
 
 
@@ -124,6 +126,8 @@ class OutputAssertionEvaluator(BaseEvaluator):
 
         for raw in criteria:
             if not isinstance(raw, dict):
+                continue
+            if raw.get("type") in OTHER_CHECK_TYPES:
                 continue
             code = str(raw.get("criterion_code", "UNKNOWN_CRITERION"))
             mandatory = bool(raw.get("mandatory", True))

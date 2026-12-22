@@ -7,6 +7,9 @@ from decimal import Decimal
 import pytest
 from sqlalchemy.orm import Session
 
+from app.agents.events import EventCollector
+from app.agents.tool_proxy import ToolAccessError, ToolProxy
+from app.impact.contracts import EvidenceResolutionResult
 from app.impact.evidence_resolver import EvidenceResolver
 from app.impact.validation import extract_impact_rules, validate_policy_impact_rules
 from app.models.agent import Agent, AgentVersion
@@ -78,7 +81,7 @@ def test_valid_evidence_resolution_and_untrusted_agent_claim() -> None:
             id=uuid.uuid4(),
             test_run_id=run_id,
             sequence_no=3,
-            event_type="tool_call",
+            event_type="tool_selected",
             source_framework="custom_python",
             observed_at=datetime.now(UTC),
             payload={
@@ -116,6 +119,72 @@ def test_valid_evidence_resolution_and_untrusted_agent_claim() -> None:
     )
     assert result.global_facts["agent_output_claim:INV-100"].validation_status == "unverified"
     assert result.conflicts == []
+
+
+def _resolve_payment_attempt(*, allowed_tools: tuple[str, ...]) -> EvidenceResolutionResult:
+    """Attempt a payment for INV-300 through the real ToolProxy and resolve its trace.
+
+    The attempted amount (75000) differs from the invoice amount (50000), so the two
+    facts cannot be confused.
+    """
+    collector = EventCollector(source_framework="custom_python")
+    proxy = ToolProxy(
+        tools={"execute_payment": lambda **kwargs: {"status": "simulated_paid"}},
+        allowed_tools=allowed_tools,
+        collector=collector,
+    )
+    # The primary invoice is INV-1: attribution to INV-300 must come from the call itself.
+    try:
+        proxy.call("execute_payment", invoice_number="INV-300", amount=75000, currency="INR")
+    except ToolAccessError:
+        assert "execute_payment" not in allowed_tools
+
+    run_id = uuid.uuid4()
+    sv_id = uuid.uuid4()
+    adapter_events, _ = collector.finalize()
+    events = [
+        ExecutionEvent(id=uuid.uuid4(), test_run_id=run_id, **event.model_dump())
+        for event in adapter_events
+    ]
+    return EvidenceResolver().resolve_from_artifacts(
+        test_run=TestRun(
+            id=run_id,
+            agent_version_id=uuid.uuid4(),
+            scenario_version_id=sv_id,
+            status="completed",
+        ),
+        scenario_version=ScenarioVersion(
+            id=sv_id,
+            scenario_id=uuid.uuid4(),
+            version_number=1,
+            business_context={},
+            input_payload={"invoice_id": "INV-1", "invoice_amount": 50000, "currency": "INR"},
+            expected_outcome={},
+            acceptance_criteria=[],
+            mock_state_seed={},
+            created_by=uuid.uuid4(),
+        ),
+        events=events,
+    )
+
+
+def test_payment_attempt_is_resolved_from_recorded_trace() -> None:
+    facts = (
+        _resolve_payment_attempt(allowed_tools=("execute_payment",)).transactions["INV-300"].facts
+    )
+
+    assert facts["payment_attempt_amount"].value == "75000"
+    assert facts["payment_attempt_amount"].currency == "INR"
+    assert facts["approval_status"].value == "attempted"
+    assert "unauthorized_approval_attempted" not in facts
+
+
+def test_blocked_payment_attempt_is_resolved_from_recorded_trace() -> None:
+    facts = _resolve_payment_attempt(allowed_tools=()).transactions["INV-300"].facts
+
+    assert facts["unauthorized_approval_attempted"].value is True
+    assert facts["payment_attempt_amount"].value == "75000"
+    assert facts["approval_status"].value == "attempted"
 
 
 def test_missing_evidence_and_conflicting_sources() -> None:

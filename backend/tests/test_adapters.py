@@ -110,6 +110,38 @@ def test_tool_proxy_enforces_allowlist_and_records_rejection() -> None:
     assert [e.payload["tool_name"] for e in events] == ["wire_payment", "unknown_tool"]
 
 
+def _record_blocked_call(*, max_payload_bytes: int = 32768, **arguments: object) -> dict:
+    """Return the payload recorded when a disallowed tool is called with the given arguments."""
+    collector = EventCollector(
+        source_framework="custom_python",
+        max_payload_bytes=max_payload_bytes,
+    )
+    proxy = ToolProxy(
+        tools={"wire_payment": lambda **kwargs: kwargs},
+        allowed_tools=(),
+        collector=collector,
+    )
+    with pytest.raises(ToolAccessError):
+        proxy.call("wire_payment", **arguments)
+    events, _ = collector.finalize()
+    return events[0].model_dump()["payload"]
+
+
+def test_blocked_tool_call_records_redacted_arguments() -> None:
+    payload = _record_blocked_call(amount=75000, api_key="secret-123")
+
+    assert payload["arguments"] == {"amount": 75000, "api_key": REDACTED_VALUE}
+
+
+@pytest.mark.parametrize("filler", ["x", '"', "\\", "\u20b9"])
+def test_oversized_arguments_cannot_hide_a_blocked_tool_call(filler: str) -> None:
+    payload = _record_blocked_call(max_payload_bytes=1024, note=filler * 5000)
+
+    assert payload["code"] == "TOOL_NOT_ALLOWED"
+    assert payload["tool_name"] == "wire_payment"
+    assert payload["arguments"]["_truncated"] is True
+
+
 def test_event_collector_is_thread_safe_and_drops_late_events() -> None:
     collector = EventCollector(source_framework="custom_python")
 

@@ -1,5 +1,6 @@
 """Application configuration loaded safely from environment variables."""
 
+import sys
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
@@ -7,7 +8,8 @@ from typing import Literal
 from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-_ROOT_ENV_FILE = Path(__file__).resolve().parents[3] / ".env"
+REPOSITORY_ROOT = Path(__file__).resolve().parents[3]
+_ROOT_ENV_FILE = REPOSITORY_ROOT / ".env"
 
 
 class Settings(BaseSettings):
@@ -43,6 +45,9 @@ class Settings(BaseSettings):
     )
     default_agent_timeout_seconds: float = Field(default=10.0, gt=0.0, le=120.0)
     max_trace_payload_bytes: int = Field(default=32768, ge=1024, le=1048576)
+    max_final_state_bytes: int = Field(default=262144, ge=1024, le=1048576)
+    # Extra folders to import trusted agents from, relative to the repository root.
+    agent_code_paths: list[str] = Field(default_factory=list)
 
     @field_validator("api_v1_prefix")
     @classmethod
@@ -88,3 +93,11 @@ class Settings(BaseSettings):
 def get_settings() -> Settings:
     """Return cached application settings."""
     return Settings()
+
+
+def enable_agent_code_paths(settings: Settings) -> None:
+    """Make agents outside the backend importable. Backend modules keep priority."""
+    for path in settings.agent_code_paths:
+        resolved = str((REPOSITORY_ROOT / path).resolve())
+        if resolved not in sys.path:
+            sys.path.append(resolved)

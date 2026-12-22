@@ -25,6 +25,7 @@ class ImpactDispatcher:
         resolution: EvidenceResolutionResult,
         policy_versions: Sequence[PolicyVersion] = (),
         evaluation_results: Sequence[EvaluationResult] = (),
+        is_invoice_scenario: bool = True,
     ) -> ImpactDispatchResult:
         configured_rules, val_res = validate_policy_impact_rules(policy_versions)
         errors: list[str] = list(val_res.errors)
@@ -54,6 +55,10 @@ class ImpactDispatcher:
                     ),
                 ),
             ]
+
+            if not is_invoice_scenario:
+                # Without purchase orders this formula can only answer "unknown".
+                rules_to_run = [r for r in rules_to_run if r[1].formula_id != "FIN-EXCESS-PO"]
 
         calculations: list[ImpactCalculationOutput] = []
         seen_rework_tasks: set[str] = set()

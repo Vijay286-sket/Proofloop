@@ -7,16 +7,20 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 
+from app.core.config import Settings
 from app.core.exceptions import AppError
+from app.models.environment import EnvironmentVersion
 from app.models.policy import PolicyVersion
 from app.models.scenario import Scenario, ScenarioVersion, ScenarioVersionPolicy
 from app.schemas.scenario import (
     PolicyAssociationResponse,
+    RequiredBefore,
     ScenarioCreateRequest,
     ScenarioUpdateRequest,
     ScenarioVersionCreateRequest,
     ScenarioVersionResponse,
 )
+from app.services.environment_service import open_registered_world
 
 
 def _to_policy_association(link: ScenarioVersionPolicy) -> PolicyAssociationResponse:
@@ -54,6 +58,8 @@ def _to_version_response(version: ScenarioVersion) -> ScenarioVersionResponse:
         expected_tools=version.expected_tools,
         acceptance_criteria=version.acceptance_criteria,
         mock_state_seed=version.mock_state_seed,
+        environment_version_id=version.environment_version_id,
+        timeout_seconds=version.timeout_seconds,
         created_by=version.created_by,
         created_at=version.created_at,
         policies=policies,
@@ -149,12 +155,47 @@ def update_scenario(
     return scenario
 
 
+def _check_fits_environment(
+    db: Session, *, payload: ScenarioVersionCreateRequest, settings: Settings
+) -> None:
+    """Catch a seed or tool name that the environment does not understand."""
+    environment = db.get(EnvironmentVersion, payload.environment_version_id)
+    if environment is None:
+        raise AppError(
+            code="ENVIRONMENT_VERSION_NOT_FOUND",
+            message="Environment version not found.",
+            status_code=status.HTTP_404_NOT_FOUND,
+        )
+    open_registered_world(environment, seed=payload.mock_state_seed, settings=settings)
+
+    named = {
+        name
+        for check in payload.acceptance_criteria
+        if isinstance(check, RequiredBefore)
+        for name in (check.tool, check.required_tool)
+    }
+    if payload.expected_tools is not None:
+        named |= {
+            *payload.expected_tools.required,
+            *payload.expected_tools.forbidden,
+            *payload.expected_tools.max_calls,
+        }
+    unknown = sorted(named - {tool["name"] for tool in environment.tools})
+    if unknown:
+        raise AppError(
+            code="UNKNOWN_TOOL",
+            message=f"The environment has no tool called: {', '.join(unknown)}.",
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+        )
+
+
 def create_scenario_version(
     db: Session,
     *,
     scenario_id: uuid.UUID,
     payload: ScenarioVersionCreateRequest,
     user_id: uuid.UUID,
+    settings: Settings,
 ) -> ScenarioVersionResponse:
     """Atomically create the next sequential ScenarioVersion and bind policy versions.
 
@@ -179,6 +220,13 @@ def create_scenario_version(
             message="Cannot create a new version for an inactive scenario.",
             status_code=status.HTTP_409_CONFLICT,
         )
+
+    if payload.environment_version_id is not None:
+        try:
+            _check_fits_environment(db, payload=payload, settings=settings)
+        except AppError:
+            db.rollback()
+            raise
 
     # Validate all requested policy versions exist before inserting.
     policy_versions_by_id: dict[uuid.UUID, PolicyVersion] = {}
@@ -221,6 +269,8 @@ def create_scenario_version(
         ),
         acceptance_criteria=[c.model_dump() for c in payload.acceptance_criteria],
         mock_state_seed=payload.mock_state_seed,
+        environment_version_id=payload.environment_version_id,
+        timeout_seconds=payload.timeout_seconds,
         created_by=user_id,
     )
     db.add(version)

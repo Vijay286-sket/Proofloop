@@ -8,7 +8,7 @@ import { AgentItem, AgentVersionItem, apiRequest, ReleaseAssessmentItem } from "
 export default function ReleaseAssessmentsPage() {
   const { token, user } = useAuth();
   const [assessments, setAssessments] = useState<ReleaseAssessmentItem[]>([]);
-  const [agentVersions, setAgentVersions] = useState<AgentVersionItem[]>([]);
+  const [agentVersions, setAgentVersions] = useState<(AgentVersionItem & { agentName: string })[]>([]);
   const [selectedAvId, setSelectedAvId] = useState("");
   const [selected, setSelected] = useState<ReleaseAssessmentItem | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -24,14 +24,13 @@ export default function ReleaseAssessmentsPage() {
       })
       .catch((err) => setError(err instanceof Error ? err.message : "Failed to load assessments"));
 
-    apiRequest<{ items: AgentItem[] }>("/api/v1/agents?limit=50", { token }).then(async (ag) => {
-      const avs: AgentVersionItem[] = [];
-      for (const a of ag.items || []) {
-        const vRes = await apiRequest<{ items: AgentVersionItem[] }>(
-          `/api/v1/agents/${a.id}/versions?limit=20`,
-          { token },
-        );
-        avs.push(...(vRes.items || []));
+    apiRequest<AgentItem[]>("/api/v1/agents", { token }).then(async (ag) => {
+      const avs: (AgentVersionItem & { agentName: string })[] = [];
+      for (const a of ag) {
+        const vRes = await apiRequest<AgentVersionItem[]>(`/api/v1/agents/${a.id}/versions`, {
+          token,
+        });
+        avs.push(...vRes.map((v) => ({ ...v, agentName: a.name })));
       }
       setAgentVersions(avs);
       if (avs.length) setSelectedAvId(avs[0].id);
@@ -97,7 +96,7 @@ export default function ReleaseAssessmentsPage() {
             >
               {agentVersions.map((av) => (
                 <option key={av.id} value={av.id}>
-                  {av.version_label} ({av.adapter_type})
+                  {av.agentName} {av.version_label}
                 </option>
               ))}
             </select>

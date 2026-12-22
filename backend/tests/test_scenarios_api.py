@@ -517,6 +517,7 @@ def test_concurrent_scenario_version_creation_produces_sequential_numbers(
                 scenario_id=scenario_id,
                 payload=req,
                 user_id=user_id,
+                settings=Settings(_env_file=None, app_env="test"),
             )
             return created.version_number
 

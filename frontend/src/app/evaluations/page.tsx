@@ -148,7 +148,7 @@ export default function EvaluationsPage() {
                   <p className="font-mono text-[11px] text-slate-500">
                     Score:{" "}
                     {selectedEval.score !== null && selectedEval.score !== undefined
-                      ? `${Math.round(selectedEval.score * 100)}%`
+                      ? `${Math.round(selectedEval.score)}%`
                       : "N/A"}{" "}
                     • Criteria: {results.length}
                   </p>

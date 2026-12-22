@@ -20,7 +20,13 @@ class EventCollector:
         self._finalized = False
         self._late_events_dropped = 0
 
-    def record(self, event_type: EventType, payload: dict[str, Any] | None = None) -> bool:
+    def record(
+        self,
+        event_type: EventType,
+        payload: dict[str, Any] | None = None,
+        *,
+        actor: str | None = None,
+    ) -> bool:
         """Record an event if not finalized; otherwise count and drop as a late event."""
         sanitized = sanitize_trace_payload(payload or {}, max_bytes=self._max_payload_bytes)
         observed_at = datetime.now(UTC)
@@ -37,6 +43,7 @@ class EventCollector:
                     event_type=event_type,
                     source_framework=self._source_framework,
                     payload=sanitized,
+                    actor=actor[:100] if actor else None,
                     observed_at=observed_at,
                 )
             )
@@ -51,6 +58,11 @@ class EventCollector:
                 for event in self._events
             ]
             return snapshot, self._late_events_dropped
+
+    @property
+    def max_payload_bytes(self) -> int:
+        """Return the serialized size above which a payload is replaced by a preview."""
+        return self._max_payload_bytes
 
     @property
     def late_events_dropped(self) -> int:
