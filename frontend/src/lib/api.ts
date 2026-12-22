@@ -263,7 +263,9 @@ export interface TrialBatch {
   model_name: string | null;
   scenario_name: string;
   scenario_version_number: number;
-  status: string;
+  status: "queued" | "running" | "completed" | "stopped";
+  stop_requested: boolean;
+  stop_reason: string | null;
   planned_trials: number;
   valid_trials: number;
   invalid_trials: number;
@@ -276,4 +278,9 @@ export interface TrialBatch {
   checks: CheckTally[];
   trials: TrialResult[];
   created_at: string;
+}
+
+export interface TrialBatchList {
+  items: TrialBatch[];
+  worker_online: boolean;
 }

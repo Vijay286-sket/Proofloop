@@ -20,6 +20,17 @@ Phase 6 orchestrates controlled execution of registered `AgentVersion`s against 
 - **Blocked calls:** A `TOOL_NOT_ALLOWED` event records the tool name and the redacted arguments the agent tried to use. Arguments are size-limited separately, so an oversized call cannot hide the attempt.
 - **Limitation:** In-process `ToolProxy` allowlists and `ThreadPoolExecutor` soft-timeouts (`may_still_be_running=True`) apply to **trusted local Python code only** and are not an OS/container sandbox.
 
+## Repeated Trials
+
+`POST /api/v1/trial-batches` (`admin`, `engineer`) queues 1 to 100 trials and returns 202. `python -m app.cli.worker` runs them.
+
+- **Statuses:** `queued` → `running` → `completed` or `stopped` (with a `stop_reason`).
+- **Stopping:** `POST /api/v1/trial-batches/{batch_id}/stop` ends a queued batch at once, and a running one after its current trial. Finished trials are still judged.
+- **Restart:** if the worker dies, the next one continues the batch. The interrupted trial is marked invalid.
+- **`worker_online`** in the list response tells whether any worker is on.
+
+See [ADR-0002](../decisions/ADR-0002-queued-trials.md) for the reasons.
+
 ## API Endpoints
 
 - `POST /api/v1/runs` (`admin`, `engineer`) — execute `agent_version_id` against `scenario_version_id` synchronously.

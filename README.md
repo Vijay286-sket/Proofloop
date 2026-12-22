@@ -12,7 +12,7 @@
 ProofLoop/
 ├── AGENTS.md                                       # Architecture & implementation charter
 ├── README.md                                       # Project overview, setup & walkthrough
-├── docker-compose.yml                              # Full stack: Postgres, Backend, Frontend, Nginx
+├── docker-compose.yml                              # Full stack: Postgres, Backend, Worker, Frontend, Nginx
 ├── .env.example                                    # Documented environment variables template
 ├── .gitignore                                      # Git ignore rules (secrets, venvs, caches)
 ├── nginx/
@@ -23,13 +23,14 @@ ProofLoop/
 │   │   ├── authentication.md                       # Auth, Argon2id, JWT & RBAC design
 │   │   └── impact-and-release-engine.md            # Phases 8-9 impact & release architecture
 │   └── decisions/
-│       └── ADR-0001-foundation-decisions.md        # Approved foundation decisions
+│       ├── ADR-0001-foundation-decisions.md        # Approved foundation decisions
+│       └── ADR-0002-queued-trials.md               # Background worker for repeated trials
 ├── backend/
 │   ├── Dockerfile                                  # Backend container image
 │   ├── pyproject.toml                              # Backend dependencies & tool config (uv)
 │   ├── uv.lock                                     # Locked Python dependency versions
 │   ├── requirements.txt                            # Pinned production requirements (exported from uv.lock)
-│   ├── alembic/                                    # Database migrations (head: b594d8064aaa)
+│   ├── alembic/                                    # Database migrations (head: c7d2f1a90b3e)
 │   ├── app/                                        # FastAPI app, models, impact engine, services, routes, CLI
 │   ├── demo_agents/                                # Trusted local invoice demo agents (v1 & v2-regressed)
 │   └── tests/                                      # Unit, integration, concurrency & E2E tests
@@ -111,7 +112,12 @@ ProofLoop/
    uv run uvicorn app.main:app --reload --port 8000
    ```
 
-3. Install and start the frontend (from `frontend/`):
+3. In a second terminal, start the worker from `backend/`. It runs the trials that people start on the **Test Results** page:
+   ```powershell
+   uv run python -m app.cli.worker
+   ```
+
+4. Install and start the frontend (from `frontend/`):
    ```powershell
    npm install
    npm run dev
@@ -143,7 +149,7 @@ npm run build
 - **Agent Registry:** `POST/GET /api/v1/agents`, `GET/PATCH /api/v1/agents/{agent_id}`, `POST/GET /api/v1/agents/{agent_id}/versions`, `GET /api/v1/agents/{agent_id}/versions/{version_id}`
 - **Scenarios:** `POST/GET /api/v1/scenarios`, `GET/PATCH /api/v1/scenarios/{scenario_id}`, `POST/GET /api/v1/scenarios/{scenario_id}/versions`, `GET /api/v1/scenarios/{scenario_id}/versions/{version_id}/policies`
 - **Environments:** `POST/GET /api/v1/environments`, `POST /api/v1/environments/{environment_id}/versions`
-- **Trial Batches (read-only, started with `python -m app.cli.run_trials`):** `GET /api/v1/trial-batches`, `GET /api/v1/trial-batches/{batch_id}`
+- **Trial Batches (run by `python -m app.cli.worker`):** `POST/GET /api/v1/trial-batches`, `GET /api/v1/trial-batches/{batch_id}`, `POST /api/v1/trial-batches/{batch_id}/stop`
 - **Execution & Traces:** `POST/GET /api/v1/runs`, `GET /api/v1/runs/{run_id}`, `GET /api/v1/runs/{run_id}/events`
 - **Evaluations:** `POST/GET /api/v1/evaluations`, `GET /api/v1/evaluations/{evaluation_id}`, `GET .../results`, `GET .../evidence`
 - **Business Impact & Aggregation:** `POST /api/v1/impacts/evaluations/{evaluation_id}/calculate`, `GET /api/v1/impacts/runs/{test_run_id}`, `GET /api/v1/impacts/{impact_id}`, `GET /api/v1/impacts/groups/{impact_group_id}/history`, `POST /api/v1/impacts/{impact_id}/recalculate`, `GET/POST .../transactions/{transaction_key}/summary(/rebuild)`, `GET/POST .../evaluations/{evaluation_id}/summary(/rebuild)`, `GET .../summary/history`
@@ -159,4 +165,4 @@ npm run build
 
 ## Architecture Decisions
 
-Recorded in [docs/decisions/ADR-0001-foundation-decisions.md](docs/decisions/ADR-0001-foundation-decisions.md) and [docs/architecture/impact-and-release-engine.md](docs/architecture/impact-and-release-engine.md).
+Recorded in [docs/decisions/ADR-0001-foundation-decisions.md](docs/decisions/ADR-0001-foundation-decisions.md), [docs/decisions/ADR-0002-queued-trials.md](docs/decisions/ADR-0002-queued-trials.md) and [docs/architecture/impact-and-release-engine.md](docs/architecture/impact-and-release-engine.md).

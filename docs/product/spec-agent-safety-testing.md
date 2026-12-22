@@ -25,6 +25,7 @@ Invoices remain supported as one environment among many.
 | `agent_handoff` events and `parent_event_id` | Not built. Handovers are visible as `graph_node_completed` events |
 | `call(actor, tool, arguments)` | `call(tool, arguments)`. ProofLoop records the actor itself |
 | Gemini for the LLM team | OpenRouter, at the product owner's request |
+| Trials start from the command line only | Also from the Test Results page, run by a [background worker](../decisions/ADR-0002-queued-trials.md) |
 | 20 trials before and after the fix | Not yet run. Smaller batches only |
 | Timed test with 3 people, and paper mapping of two other agents | Not done |
 

@@ -3,7 +3,25 @@
 import uuid
 from datetime import datetime
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+
+class TrialBatchCreateRequest(BaseModel):
+    """Ask for one test to be run several times."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    agent_version_id: uuid.UUID
+    scenario_version_id: uuid.UUID
+    planned_trials: int = Field(ge=1, le=100)
+    min_valid_trials: int | None = Field(default=None, ge=1)
+
+    @model_validator(mode="after")
+    def check_minimum(self) -> "TrialBatchCreateRequest":
+        """Reject a minimum that could never be reached."""
+        if self.min_valid_trials is not None and self.min_valid_trials > self.planned_trials:
+            raise ValueError("min_valid_trials cannot be more than planned_trials.")
+        return self
 
 
 class CheckTally(BaseModel):
@@ -43,6 +61,8 @@ class TrialBatchSummary(BaseModel):
     scenario_version_id: uuid.UUID
     scenario_version_number: int
     status: str
+    stop_requested: bool
+    stop_reason: str | None
     planned_trials: int
     valid_trials: int
     invalid_trials: int
@@ -67,3 +87,5 @@ class PaginatedTrialBatchesResponse(BaseModel):
     total: int
     limit: int
     offset: int
+    # False means that queued trials will wait until somebody starts a worker.
+    worker_online: bool

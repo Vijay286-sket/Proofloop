@@ -33,6 +33,21 @@ services:
       timeout: 5s
       retries: 5
 
+  worker:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    command: ["uv", "run", "--no-sync", "python", "-m", "app.cli.worker"]
+    environment:
+      APP_ENV: ${APP_ENV:-production}
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-changeme}@postgres:5432/${POSTGRES_DB:-proofloop}
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:?Set JWT_SECRET_KEY in .env (see README)}
+    restart: unless-stopped
+    depends_on:
+      # The backend applies the database migrations.
+      backend:
+        condition: service_healthy
+
   frontend:
     build:
       context: ./frontend

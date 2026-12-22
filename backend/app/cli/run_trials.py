@@ -74,6 +74,8 @@ def _print_summary(summary: TrialBatchSummary) -> None:
     print(f"\n{summary.recommendation.upper().replace('_', ' ')}")
     if summary.rationale:
         print(summary.rationale)
+    if summary.stop_reason:
+        print(f"Stopped early: {summary.stop_reason}")
     print()
     for check in summary.checks:
         judged = check.passed + check.failed + check.errors

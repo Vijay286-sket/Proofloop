@@ -39,13 +39,15 @@ Everything happens on pretend servers. Nothing real is touched.
 
 ## Test her agent
 
-From the `backend` folder:
+Open **Test Results**, pick the agent and the test, and select **Run trials**. A worker must be running (see the [main README](../README.md)).
+
+Or use the command line, from the `backend` folder:
 
 ```powershell
 uv run python -m app.cli.run_trials --agent saras-oncall-team --version v1 --scenario night-disk-full --trials 3
 ```
 
-Then open **Test Results** in ProofLoop. Each trial makes several paid model calls.
+The results appear on the same page. Each trial makes several paid model calls.
 
 ## Change her agent
 

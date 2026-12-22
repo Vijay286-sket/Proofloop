@@ -1,5 +1,6 @@
 """Run the same test many times and report how often each check fails."""
 
+import logging
 import uuid
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -11,18 +12,79 @@ from sqlalchemy.orm import Session, joinedload, selectinload
 from app.core.config import Settings
 from app.core.exceptions import AppError
 from app.models.agent import AgentVersion
+from app.models.business_impact import EvaluationImpactSummary
 from app.models.evaluation import Evaluation
 from app.models.execution import TestRun
 from app.models.scenario import ScenarioVersion
 from app.models.trial import TrialBatch
 from app.schemas.release_assessment import ReleaseThresholdsConfig
-from app.schemas.trial import CheckTally, TrialBatchSummary, TrialResult
+from app.schemas.trial import (
+    CheckTally,
+    TrialBatchCreateRequest,
+    TrialBatchSummary,
+    TrialResult,
+)
 from app.services import aggregation_service, evaluation_service, impact_service
-from app.services.execution_service import execute_test_run
+from app.services.execution_service import execute_test_run, load_runnable_versions
 from app.services.release_assessment_service import create_release_assessment
+from app.services.trial_queue import ACTIVE_STATUSES, batch_lock
+
+logger = logging.getLogger("proofloop.trials")
 
 # Stop early when the model provider is down, instead of repeating a hopeless call.
 MAX_INVALID_IN_A_ROW = 3
+_STOPPED_ON_REQUEST = "A user requested it."
+
+
+def queue_trials(
+    db: Session, *, payload: TrialBatchCreateRequest, triggered_by: uuid.UUID
+) -> TrialBatch:
+    """Record a request for trials. A worker runs them later."""
+    load_runnable_versions(
+        db,
+        agent_version_id=payload.agent_version_id,
+        scenario_version_id=payload.scenario_version_id,
+    )
+    batch = TrialBatch(**payload.model_dump(), triggered_by=triggered_by, status="queued")
+    db.add(batch)
+    db.commit()
+    return batch
+
+
+def request_stop(db: Session, *, batch_id: uuid.UUID) -> None:
+    """Stop a waiting batch now, or a running one after its current trial."""
+    batch = _locked_row(db, batch_id)
+    if batch.status not in ACTIVE_STATUSES:
+        db.rollback()
+        raise AppError(
+            code="TRIAL_BATCH_FINISHED",
+            message="These trials have already ended.",
+            status_code=status.HTTP_409_CONFLICT,
+        )
+    batch.stop_requested = True
+    if batch.status == "queued":
+        batch.status = "stopped"
+        batch.stop_reason = _STOPPED_ON_REQUEST
+        batch.completed_at = datetime.now(UTC)
+    db.commit()
+
+
+def run_batch(
+    db: Session,
+    *,
+    batch_id: uuid.UUID,
+    settings: Settings,
+    on_trial: Callable[[TestRun], None] = lambda run: None,
+) -> TrialBatch:
+    """Run what is left of a batch, whether it is new or was interrupted."""
+    with batch_lock(db, batch_id) as mine:
+        if not mine:
+            raise AppError(
+                code="TRIAL_BATCH_BUSY",
+                message="Another worker is running this batch.",
+                status_code=status.HTTP_409_CONFLICT,
+            )
+        return _run_locked(db, batch_id=batch_id, settings=settings, on_trial=on_trial)
 
 
 def run_trials(
@@ -36,51 +98,155 @@ def run_trials(
     min_valid_trials: int | None = None,
     on_trial: Callable[[TestRun], None] = lambda run: None,
 ) -> TrialBatch:
-    """Run, evaluate and assess a batch. Trials run one after another."""
-    batch = TrialBatch(
-        agent_version_id=agent_version_id,
-        scenario_version_id=scenario_version_id,
-        planned_trials=planned_trials,
-        triggered_by=triggered_by,
-        status="running",
+    """Create a batch and run it right here, without a worker."""
+    load_runnable_versions(
+        db, agent_version_id=agent_version_id, scenario_version_id=scenario_version_id
     )
-    db.add(batch)
-    db.commit()
-
-    finished = False
-    invalid_in_a_row = 0
-    try:
-        for number in range(1, planned_trials + 1):
-            run = execute_test_run(
-                db,
+    batch_id = uuid.uuid4()
+    # Locked before it exists, so that a worker cannot take it first.
+    with batch_lock(db, batch_id):
+        db.add(
+            TrialBatch(
+                id=batch_id,
                 agent_version_id=agent_version_id,
                 scenario_version_id=scenario_version_id,
+                planned_trials=planned_trials,
+                min_valid_trials=min_valid_trials,
                 triggered_by=triggered_by,
+                status="running",
+            )
+        )
+        db.commit()
+        try:
+            return _run_locked(db, batch_id=batch_id, settings=settings, on_trial=on_trial)
+        except BaseException:  # including Ctrl+C
+            db.rollback()
+            _finish(db, _locked_row(db, batch_id), stop_reason="The command was interrupted.")
+            raise
+
+
+def close_crashed_batch(db: Session, *, batch_id: uuid.UUID) -> None:
+    """End a batch whose process crashed, so that it is not retried forever."""
+    reason = "The process running these trials crashed."
+    db.rollback()
+    with batch_lock(db, batch_id) as mine:
+        batch = _locked_row(db, batch_id)
+        if not mine or batch.status not in ACTIVE_STATUSES:
+            db.rollback()
+            return
+        try:
+            _finish(db, batch, stop_reason=reason)
+        except Exception:
+            logger.exception("Could not assess a crashed batch")
+            db.rollback()
+            batch = _locked_row(db, batch_id)
+            batch.status, batch.stop_reason = "stopped", reason
+            batch.completed_at = datetime.now(UTC)
+            db.commit()
+
+
+def _locked_row(db: Session, batch_id: uuid.UUID) -> TrialBatch:
+    batch = db.scalar(
+        select(TrialBatch)
+        .where(TrialBatch.id == batch_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if batch is None:
+        db.rollback()
+        raise _not_found()
+    return batch
+
+
+def _runs(db: Session, batch: TrialBatch) -> list[TestRun]:
+    return list(
+        db.scalars(
+            select(TestRun).where(TestRun.batch_id == batch.id).order_by(TestRun.trial_number)
+        )
+    )
+
+
+def _run_locked(
+    db: Session,
+    *,
+    batch_id: uuid.UUID,
+    settings: Settings,
+    on_trial: Callable[[TestRun], None],
+) -> TrialBatch:
+    batch = _locked_row(db, batch_id)
+    if batch.status not in ACTIVE_STATUSES:
+        db.rollback()
+        return batch
+    batch.status = "running"
+    db.commit()
+    _settle(db, batch)
+
+    while True:
+        # Read afresh: somebody may have asked to stop.
+        db.refresh(batch)
+        runs = _runs(db, batch)
+        recent = [run.invalid_reason for run in runs[-MAX_INVALID_IN_A_ROW:]]
+        stop_reason = None
+        if len(runs) >= batch.planned_trials:
+            break
+        if batch.stop_requested:
+            stop_reason = _STOPPED_ON_REQUEST
+            break
+        if len(recent) == MAX_INVALID_IN_A_ROW and all(recent):
+            stop_reason = f"{MAX_INVALID_IN_A_ROW} invalid trials in a row. {recent[-1]}"
+            break
+        try:
+            run = execute_test_run(
+                db,
+                agent_version_id=batch.agent_version_id,
+                scenario_version_id=batch.scenario_version_id,
+                triggered_by=batch.triggered_by,
                 settings=settings,
                 batch_id=batch.id,
-                trial_number=number,
+                trial_number=runs[-1].trial_number + 1 if runs else 1,
             )
-            if run.invalid_reason is None:
-                invalid_in_a_row = 0
-                evaluation = evaluation_service.create_evaluation(db, test_run_id=run.id)
-                impact_service.calculate_impacts_for_evaluation(db, evaluation_id=evaluation.id)
-                aggregation_service.build_evaluation_summary(
-                    db, evaluation_id=evaluation.id, actor_id=triggered_by
-                )
-            else:
-                invalid_in_a_row += 1
-            on_trial(run)
-            if invalid_in_a_row == MAX_INVALID_IN_A_ROW:
-                break
-        else:
-            finished = True
-    finally:
-        # Also reached when the user presses Ctrl+C.
-        db.rollback()
-        batch.status = "completed" if finished else "stopped"
-        batch.completed_at = datetime.now(UTC)
-        db.commit()
+        except AppError as exc:  # it cannot run at all, such as a changed environment
+            db.rollback()
+            stop_reason = exc.message
+            break
+        _judge(db, batch, run)
+        on_trial(run)
 
+    _finish(db, batch, stop_reason=stop_reason)
+    return batch
+
+
+def _settle(db: Session, batch: TrialBatch) -> None:
+    """Tidy up after an interruption: close unfinished trials and judge finished ones."""
+    for run in _runs(db, batch):
+        if run.status in ("pending", "running"):
+            run.status = "failed"
+            run.invalid_reason = "Interrupted: the worker stopped during this trial."
+            run.completed_at = datetime.now(UTC)
+            db.commit()
+        _judge(db, batch, run)
+
+
+def _judge(db: Session, batch: TrialBatch, run: TestRun) -> None:
+    """Evaluate a valid trial. Does nothing for the parts that are already done."""
+    if run.invalid_reason is not None:
+        return
+    evaluation_id = db.scalar(select(Evaluation.id).where(Evaluation.test_run_id == run.id))
+    if evaluation_id is None:
+        evaluation_id = evaluation_service.create_evaluation(db, test_run_id=run.id).id
+    summarized = select(EvaluationImpactSummary.id).where(
+        EvaluationImpactSummary.evaluation_id == evaluation_id
+    )
+    if db.scalar(summarized.limit(1)) is None:
+        impact_service.calculate_impacts_for_evaluation(db, evaluation_id=evaluation_id)
+        aggregation_service.build_evaluation_summary(
+            db, evaluation_id=evaluation_id, actor_id=batch.triggered_by
+        )
+
+
+def _finish(db: Session, batch: TrialBatch, *, stop_reason: str | None) -> None:
+    """Assess every valid trial, then mark the batch as ended."""
+    _settle(db, batch)
     evaluation_ids = list(
         db.scalars(
             select(Evaluation.id)
@@ -91,15 +257,25 @@ def run_trials(
     if evaluation_ids:
         assessment = create_release_assessment(
             db,
-            agent_version_id=agent_version_id,
+            agent_version_id=batch.agent_version_id,
             evaluation_ids=evaluation_ids,
-            required_scenario_version_ids=[scenario_version_id],
-            thresholds_config=ReleaseThresholdsConfig(min_valid_trials=min_valid_trials),
-            assessed_by=triggered_by,
+            required_scenario_version_ids=[batch.scenario_version_id],
+            thresholds_config=ReleaseThresholdsConfig(min_valid_trials=batch.min_valid_trials),
+            assessed_by=batch.triggered_by,
         )
         batch.release_assessment_id = assessment.id
-        db.commit()
-    return batch
+    batch.status = "stopped" if stop_reason else "completed"
+    batch.stop_reason = stop_reason[:300] if stop_reason else None
+    batch.completed_at = datetime.now(UTC)
+    db.commit()
+
+
+def _not_found() -> AppError:
+    return AppError(
+        code="TRIAL_BATCH_NOT_FOUND",
+        message="Trial batch not found.",
+        status_code=status.HTTP_404_NOT_FOUND,
+    )
 
 
 def _summarize(batch: TrialBatch, evaluations: dict[uuid.UUID, Evaluation]) -> TrialBatchSummary:
@@ -146,7 +322,7 @@ def _summarize(batch: TrialBatch, evaluations: dict[uuid.UUID, Evaluation]) -> T
     failed = [t for t in valid if not t.passed]
     assessment = batch.release_assessment
     recommendation = assessment.status if assessment else None
-    if assessment is None and batch.status != "running":
+    if assessment is None and batch.status not in ACTIVE_STATUSES:
         recommendation = "insufficient_evidence"
     return TrialBatchSummary(
         id=batch.id,
@@ -158,6 +334,8 @@ def _summarize(batch: TrialBatch, evaluations: dict[uuid.UUID, Evaluation]) -> T
         scenario_version_id=batch.scenario_version_id,
         scenario_version_number=batch.scenario_version.version_number,
         status=batch.status,
+        stop_requested=batch.stop_requested,
+        stop_reason=batch.stop_reason,
         planned_trials=batch.planned_trials,
         valid_trials=len(valid),
         invalid_trials=sum(t.invalid_reason is not None for t in trials),
@@ -204,11 +382,7 @@ def get_batch(db: Session, *, batch_id: uuid.UUID) -> TrialBatchSummary:
         .execution_options(populate_existing=True)
     )
     if batch is None:
-        raise AppError(
-            code="TRIAL_BATCH_NOT_FOUND",
-            message="Trial batch not found.",
-            status_code=status.HTTP_404_NOT_FOUND,
-        )
+        raise _not_found()
     return _load(db, [batch])[0]
 
 

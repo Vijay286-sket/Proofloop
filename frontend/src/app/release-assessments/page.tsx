@@ -3,12 +3,13 @@
 import React, { useEffect, useState } from "react";
 import { useAuth } from "@/components/AuthContext";
 import { StatusBadge } from "@/components/StatusBadge";
-import { AgentItem, AgentVersionItem, apiRequest, ReleaseAssessmentItem } from "@/lib/api";
+import { apiRequest, ReleaseAssessmentItem } from "@/lib/api";
+import { loadAgentVersions, NamedAgentVersion } from "@/lib/versions";
 
 export default function ReleaseAssessmentsPage() {
   const { token, user } = useAuth();
   const [assessments, setAssessments] = useState<ReleaseAssessmentItem[]>([]);
-  const [agentVersions, setAgentVersions] = useState<(AgentVersionItem & { agentName: string })[]>([]);
+  const [agentVersions, setAgentVersions] = useState<NamedAgentVersion[]>([]);
   const [selectedAvId, setSelectedAvId] = useState("");
   const [selected, setSelected] = useState<ReleaseAssessmentItem | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -24,17 +25,12 @@ export default function ReleaseAssessmentsPage() {
       })
       .catch((err) => setError(err instanceof Error ? err.message : "Failed to load assessments"));
 
-    apiRequest<AgentItem[]>("/api/v1/agents", { token }).then(async (ag) => {
-      const avs: (AgentVersionItem & { agentName: string })[] = [];
-      for (const a of ag) {
-        const vRes = await apiRequest<AgentVersionItem[]>(`/api/v1/agents/${a.id}/versions`, {
-          token,
-        });
-        avs.push(...vRes.map((v) => ({ ...v, agentName: a.name })));
-      }
-      setAgentVersions(avs);
-      if (avs.length) setSelectedAvId(avs[0].id);
-    });
+    loadAgentVersions(token)
+      .then((versions) => {
+        setAgentVersions(versions);
+        setSelectedAvId(versions[0]?.id ?? "");
+      })
+      .catch((err) => setError(err instanceof Error ? err.message : "Failed to load agents"));
   }, [token]);
 
   const handleCreate = async (e: React.FormEvent) => {

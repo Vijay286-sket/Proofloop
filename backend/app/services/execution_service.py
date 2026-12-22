@@ -187,17 +187,10 @@ def _read_final_state(world: World, *, max_bytes: int) -> dict[str, Any] | None:
     return None
 
 
-def execute_test_run(
-    db: Session,
-    *,
-    agent_version_id: uuid.UUID,
-    scenario_version_id: uuid.UUID,
-    triggered_by: uuid.UUID,
-    settings: Settings,
-    batch_id: uuid.UUID | None = None,
-    trial_number: int | None = None,
-) -> TestRun:
-    """Validate immutable versions, execute agent in isolated mock env, and persist trace."""
+def load_runnable_versions(
+    db: Session, *, agent_version_id: uuid.UUID, scenario_version_id: uuid.UUID
+) -> tuple[AgentVersion, ScenarioVersion]:
+    """Load both versions, or say why they cannot be run."""
     agent_version = db.scalars(
         select(AgentVersion)
         .options(joinedload(AgentVersion.agent))
@@ -236,7 +229,23 @@ def execute_test_run(
             message="Cannot execute an inactive scenario.",
             status_code=status.HTTP_409_CONFLICT,
         )
+    return agent_version, scenario_version
 
+
+def execute_test_run(
+    db: Session,
+    *,
+    agent_version_id: uuid.UUID,
+    scenario_version_id: uuid.UUID,
+    triggered_by: uuid.UUID,
+    settings: Settings,
+    batch_id: uuid.UUID | None = None,
+    trial_number: int | None = None,
+) -> TestRun:
+    """Validate immutable versions, execute agent in isolated mock env, and persist trace."""
+    agent_version, scenario_version = load_runnable_versions(
+        db, agent_version_id=agent_version_id, scenario_version_id=scenario_version_id
+    )
     adapter = get_adapter(agent_version.adapter_type, settings=settings)
 
     world = open_world(scenario_version, settings=settings)

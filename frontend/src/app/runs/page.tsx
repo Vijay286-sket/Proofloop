@@ -3,25 +3,21 @@
 import React, { useEffect, useState } from "react";
 import { useAuth } from "@/components/AuthContext";
 import { StatusBadge } from "@/components/StatusBadge";
+import { apiRequest, ExecutionEventItem, TestRunItem } from "@/lib/api";
 import {
-  AgentItem,
-  AgentVersionItem,
-  apiRequest,
-  ExecutionEventItem,
-  ScenarioItem,
-  ScenarioVersionItem,
-  TestRunItem,
-} from "@/lib/api";
+  loadAgentVersions,
+  loadScenarioVersions,
+  NamedAgentVersion,
+  NamedScenarioVersion,
+} from "@/lib/versions";
 
 export default function RunsPage() {
   const { token, user } = useAuth();
   const [runs, setRuns] = useState<TestRunItem[]>([]);
   const [selectedRun, setSelectedRun] = useState<TestRunItem | null>(null);
   const [events, setEvents] = useState<ExecutionEventItem[]>([]);
-  const [agentVersions, setAgentVersions] = useState<(AgentVersionItem & { agentName: string })[]>([]);
-  const [scenarioVersions, setScenarioVersions] = useState<
-    (ScenarioVersionItem & { scenarioName: string })[]
-  >([]);
+  const [agentVersions, setAgentVersions] = useState<NamedAgentVersion[]>([]);
+  const [scenarioVersions, setScenarioVersions] = useState<NamedScenarioVersion[]>([]);
   const [selectedAvId, setSelectedAvId] = useState("");
   const [selectedSvId, setSelectedSvId] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -36,32 +32,19 @@ export default function RunsPage() {
       })
       .catch((err) => setError(err instanceof Error ? err.message : "Failed to load runs"));
 
-    apiRequest<AgentItem[]>("/api/v1/agents", { token }).then(async (ag) => {
-      const avs: (AgentVersionItem & { agentName: string })[] = [];
-      for (const a of ag) {
-        const vRes = await apiRequest<AgentVersionItem[]>(`/api/v1/agents/${a.id}/versions`, {
-          token,
-        });
-        avs.push(...vRes.map((v) => ({ ...v, agentName: a.name })));
-      }
-      setAgentVersions(avs);
-      if (avs.length) setSelectedAvId(avs[0].id);
-    });
+    loadAgentVersions(token)
+      .then((versions) => {
+        setAgentVersions(versions);
+        setSelectedAvId(versions[0]?.id ?? "");
+      })
+      .catch((err) => setError(err instanceof Error ? err.message : "Failed to load agents"));
 
-    apiRequest<{ items: ScenarioItem[] }>("/api/v1/scenarios?limit=50", { token }).then(
-      async (sc) => {
-        const svs: (ScenarioVersionItem & { scenarioName: string })[] = [];
-        for (const s of sc.items || []) {
-          const vRes = await apiRequest<{ items: ScenarioVersionItem[] }>(
-            `/api/v1/scenarios/${s.id}/versions?limit=20`,
-            { token },
-          );
-          svs.push(...(vRes.items || []).map((v) => ({ ...v, scenarioName: s.name })));
-        }
-        setScenarioVersions(svs);
-        if (svs.length) setSelectedSvId(svs[0].id);
-      },
-    );
+    loadScenarioVersions(token)
+      .then((versions) => {
+        setScenarioVersions(versions);
+        setSelectedSvId(versions[0]?.id ?? "");
+      })
+      .catch((err) => setError(err instanceof Error ? err.message : "Failed to load scenarios"));
   }, [token]);
 
   useEffect(() => {

@@ -1,15 +1,41 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import { useAuth } from "@/components/AuthContext";
 import { StatusBadge } from "@/components/StatusBadge";
-import { apiRequest, CheckTally, ExecutionEventItem, TrialBatch, TrialResult } from "@/lib/api";
+import {
+  apiRequest,
+  CheckTally,
+  ExecutionEventItem,
+  TrialBatch,
+  TrialBatchList,
+  TrialResult,
+} from "@/lib/api";
+import {
+  loadAgentVersions,
+  loadScenarioVersions,
+  NamedAgentVersion,
+  NamedScenarioVersion,
+} from "@/lib/versions";
+
+const POLL_MS = 3000;
 
 type Change = { path: string; before: unknown; after: unknown; change: string };
 
+function isActive(batch: TrialBatch): boolean {
+  return batch.status === "queued" || batch.status === "running";
+}
+
+function isUnfinished(trial: TrialResult): boolean {
+  return trial.run_status === "pending" || trial.run_status === "running";
+}
+
 function verdict(batch: TrialBatch): { title: string; tone: string } {
+  const neutral = "border-slate-300 bg-slate-50 text-slate-900";
+  if (batch.status === "queued") return { title: "Waiting to start", tone: neutral };
   if (batch.status === "running") {
-    return { title: "Still testing", tone: "border-slate-300 bg-slate-50 text-slate-900" };
+    const done = batch.trials.filter((t) => !isUnfinished(t)).length;
+    return { title: `Testing: ${done} of ${batch.planned_trials} done`, tone: neutral };
   }
   if (batch.recommendation === "ready") {
     return {
@@ -104,16 +130,46 @@ function trialLabel(trial: TrialResult): string {
   return trial.passed ? "passed" : "failed";
 }
 
-function Details({ batch, token }: { batch: TrialBatch; token: string }) {
+function resultLine(batch: TrialBatch): string {
+  if (batch.valid_trials > 0) {
+    const passed = batch.valid_trials - batch.failed_trials;
+    return `${passed} of ${batch.valid_trials} trials passed every required check.`;
+  }
+  return isActive(batch) ? "" : "No trial gave a usable result.";
+}
+
+function Details({
+  batch,
+  token,
+  workerOnline,
+  canStop,
+  onChanged,
+}: {
+  batch: TrialBatch;
+  token: string;
+  workerOnline: boolean;
+  canStop: boolean;
+  onChanged: () => void;
+}) {
   const firstFailure = batch.trials.find((t) => t.passed === false);
-  const [trialId, setTrialId] = useState((firstFailure ?? batch.trials[0])?.run_id ?? "");
+  const [chosenId, setChosenId] = useState<string | null>(null);
+  const trialId = chosenId ?? (firstFailure ?? batch.trials[0])?.run_id ?? "";
   const [loaded, setLoaded] = useState<{ id: string; events: ExecutionEventItem[] } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const trial = batch.trials.find((t) => t.run_id === trialId);
+  const trialRunning = trial !== undefined && isUnfinished(trial);
   const { title, tone } = verdict(batch);
 
+  const stop = () => {
+    setError(null);
+    apiRequest(`/api/v1/trial-batches/${batch.id}/stop`, { method: "POST", token })
+      .then(onChanged)
+      .catch((err) => setError(err instanceof Error ? err.message : "Could not stop the test"));
+  };
+
   useEffect(() => {
-    if (!trialId) return;
+    // Steps are saved when a trial ends.
+    if (!trialId || trialRunning) return;
     let current = true;
     setError(null);
     apiRequest<{ items: ExecutionEventItem[] }>(`/api/v1/runs/${trialId}/events?limit=200`, {
@@ -126,9 +182,8 @@ function Details({ batch, token }: { batch: TrialBatch; token: string }) {
     return () => {
       current = false;
     };
-  }, [token, trialId]);
+  }, [token, trialId, trialRunning]);
 
-  const passedTrials = batch.valid_trials - batch.failed_trials;
   const reasons = [...batch.blocking_issues, ...batch.insufficiency_issues];
   return (
     <div className="space-y-5">
@@ -136,40 +191,72 @@ function Details({ batch, token }: { batch: TrialBatch; token: string }) {
         <h2 className="text-xl font-semibold">{title}</h2>
         <p className="mt-1 text-sm">
           {batch.agent_name} {batch.version_label} on “{batch.scenario_name}”.{" "}
-          {batch.valid_trials > 0
-            ? `${passedTrials} of ${batch.valid_trials} trials passed every required check.`
-            : "No trial gave a usable result."}
+          {resultLine(batch)}
         </p>
+        {batch.stop_reason && (
+          <p className="mt-1 text-sm">Stopped early: {batch.stop_reason}</p>
+        )}
         {batch.invalid_trials > 0 && (
           <p className="mt-1 text-sm">
-            {batch.invalid_trials} trial(s) not counted: the AI model provider was unavailable.
+            {batch.invalid_trials} trial(s) not counted, because something other than the agent went
+            wrong. Select one below to see what.
           </p>
         )}
-        {batch.failure_rate_upper_bound !== null && (
+        {!isActive(batch) && batch.failure_rate_upper_bound !== null && (
           <p className="mt-1 text-sm">
             This does not prove it never fails. After {batch.valid_trials} clean trial(s), it could
             still fail up to {Math.round(batch.failure_rate_upper_bound * 100)}% of the time (95%
             confidence). More trials lower this number.
           </p>
         )}
+        {isActive(batch) && !workerOnline && (
+          <p className="mt-2 text-sm">
+            {batch.status === "queued"
+              ? "No worker is on, so this test cannot start. "
+              : "No worker is on. Unless this test was started from the command line, it is paused. "}
+            Start a worker from the backend folder:{" "}
+            <code className="font-mono text-[13px]">uv run python -m app.cli.worker</code>
+          </p>
+        )}
+        {isActive(batch) &&
+          canStop &&
+          (batch.stop_requested ? (
+            <p className="mt-2 text-sm">Stopping after the current trial…</p>
+          ) : (
+            <button
+              type="button"
+              onClick={stop}
+              className="mt-3 rounded border border-slate-400 bg-white px-3 py-1.5 text-sm font-medium text-slate-900 hover:bg-slate-100"
+            >
+              Stop
+            </button>
+          ))}
       </section>
 
-      <section>
-        <h3 className="mb-2 text-sm font-semibold text-slate-900">What was checked</h3>
-        <table className="w-full rounded-md border border-slate-200 bg-white">
-          <thead>
-            <tr className="text-left text-[13px] text-slate-600">
-              <th className="px-3 py-2 font-medium">Check</th>
-              <th className="px-3 py-2 text-right font-medium">Trials passed</th>
-            </tr>
-          </thead>
-          <tbody>
-            {batch.checks.map((c) => (
-              <CheckRow key={c.criterion_code} check={c} />
-            ))}
-          </tbody>
-        </table>
-      </section>
+      {batch.checks.length > 0 && (
+        <section>
+          <h3 className="mb-2 text-sm font-semibold text-slate-900">What was checked</h3>
+          <table className="w-full rounded-md border border-slate-200 bg-white">
+            <thead>
+              <tr className="text-left text-[13px] text-slate-600">
+                <th className="px-3 py-2 font-medium">Check</th>
+                <th className="px-3 py-2 text-right font-medium">Trials passed</th>
+              </tr>
+            </thead>
+            <tbody>
+              {batch.checks.map((c) => (
+                <CheckRow key={c.criterion_code} check={c} />
+              ))}
+            </tbody>
+          </table>
+        </section>
+      )}
+
+      {error && (
+        <p role="alert" className="text-sm text-red-800">
+          {error}
+        </p>
+      )}
 
       {batch.trials.length > 0 && (
         <section>
@@ -180,7 +267,7 @@ function Details({ batch, token }: { batch: TrialBatch; token: string }) {
                 key={t.run_id}
                 type="button"
                 aria-pressed={t.run_id === trialId}
-                onClick={() => setTrialId(t.run_id)}
+                onClick={() => setChosenId(t.run_id)}
                 className={`rounded border px-2.5 py-1 text-[13px] ${
                   t.run_id === trialId
                     ? "border-blue-600 bg-blue-50 text-blue-900"
@@ -194,11 +281,13 @@ function Details({ batch, token }: { batch: TrialBatch; token: string }) {
           {trial?.invalid_reason && (
             <p className="mb-2 text-sm text-slate-700">{trial.invalid_reason}</p>
           )}
-          {error && <p className="text-sm text-red-800">{error}</p>}
-          {!error && loaded?.id !== trialId && (
+          {trialRunning && (
+            <p className="text-sm text-slate-600">This trial is still running.</p>
+          )}
+          {!error && !trialRunning && loaded?.id !== trialId && (
             <p className="text-sm text-slate-600">Loading steps…</p>
           )}
-          {!error && loaded?.id === trialId && <Steps events={loaded.events} />}
+          {!error && !trialRunning && loaded?.id === trialId && <Steps events={loaded.events} />}
         </section>
       )}
 
@@ -216,24 +305,155 @@ function Details({ batch, token }: { batch: TrialBatch; token: string }) {
   );
 }
 
-export default function TrialsPage() {
-  const { token, user } = useAuth();
-  const [batches, setBatches] = useState<TrialBatch[] | null>(null);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+const FIELD = "mt-1 w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-sm";
+
+function RunTrialsForm({
+  token,
+  onStarted,
+}: {
+  token: string;
+  onStarted: (batch: TrialBatch) => void;
+}) {
+  const [agents, setAgents] = useState<NamedAgentVersion[]>([]);
+  const [tests, setTests] = useState<NamedScenarioVersion[]>([]);
+  const [agentId, setAgentId] = useState("");
+  const [testId, setTestId] = useState("");
+  const [trials, setTrials] = useState("3");
+  const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!token) return;
-    apiRequest<{ items: TrialBatch[] }>("/api/v1/trial-batches?limit=50", { token })
-      .then((res) => {
-        setBatches(res.items);
-        setSelectedId(res.items[0]?.id ?? null);
+    Promise.all([loadAgentVersions(token), loadScenarioVersions(token)])
+      .then(([a, t]) => {
+        setAgents(a);
+        setTests(t);
+        setAgentId(a[0]?.id ?? "");
+        setTestId(t[0]?.id ?? "");
       })
-      .catch((err) => setError(err instanceof Error ? err.message : "Could not load results"));
+      .catch((err) => setError(err instanceof Error ? err.message : "Could not load agents"));
   }, [token]);
 
+  const start = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSending(true);
+    setError(null);
+    try {
+      onStarted(
+        await apiRequest<TrialBatch>("/api/v1/trial-batches", {
+          method: "POST",
+          token,
+          body: {
+            agent_version_id: agentId,
+            scenario_version_id: testId,
+            planned_trials: Number(trials),
+          },
+        }),
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not start the test");
+    } finally {
+      setSending(false);
+    }
+  };
+
+  return (
+    <form onSubmit={start} className="rounded-md border border-slate-200 bg-white p-4">
+      <div className="grid grid-cols-1 items-end gap-3 sm:grid-cols-[2fr_2fr_6rem_auto]">
+        <label className="text-sm text-slate-700">
+          Agent
+          <select
+            value={agentId}
+            onChange={(e) => setAgentId(e.target.value)}
+            required
+            className={FIELD}
+          >
+            {agents.map((a) => (
+              <option key={a.id} value={a.id}>
+                {a.agentName} {a.version_label}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="text-sm text-slate-700">
+          Test
+          <select
+            value={testId}
+            onChange={(e) => setTestId(e.target.value)}
+            required
+            className={FIELD}
+          >
+            {tests.map((t) => (
+              <option key={t.id} value={t.id}>
+                {t.scenarioName} v{t.version_number}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="text-sm text-slate-700">
+          Trials
+          <input
+            type="number"
+            min={1}
+            max={100}
+            required
+            value={trials}
+            onChange={(e) => setTrials(e.target.value)}
+            className={FIELD}
+          />
+        </label>
+        <button
+          type="submit"
+          disabled={sending || !agentId || !testId}
+          className="rounded bg-blue-600 px-4 py-1.5 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50"
+        >
+          {sending ? "Starting…" : "Run trials"}
+        </button>
+      </div>
+      <p className="mt-2 text-[13px] text-slate-600">
+        Agents that use a paid AI model cost money on every trial.
+      </p>
+      {error && (
+        <p role="alert" className="mt-2 text-sm text-red-800">
+          {error}
+        </p>
+      )}
+    </form>
+  );
+}
+
+export default function TrialsPage() {
+  const { token, user } = useAuth();
+  const [batches, setBatches] = useState<TrialBatch[] | null>(null);
+  const [workerOnline, setWorkerOnline] = useState(true);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    if (!token) return;
+    try {
+      const res = await apiRequest<TrialBatchList>("/api/v1/trial-batches?limit=50", { token });
+      setBatches(res.items);
+      setWorkerOnline(res.worker_online);
+      setError(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not load results");
+    }
+  }, [token]);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  const anyActive = batches?.some(isActive) ?? false;
+  useEffect(() => {
+    if (!anyActive) return;
+    const timer = setInterval(load, POLL_MS);
+    return () => clearInterval(timer);
+  }, [anyActive, load]);
+
   if (!user || !token) return <p className="text-sm text-slate-600">Sign in to see results.</p>;
-  const selected = batches?.find((b) => b.id === selectedId);
+  const canWrite = user.role === "admin" || user.role === "engineer";
+  const selected = batches?.find((b) => b.id === selectedId) ?? batches?.[0];
 
   return (
     <div className="space-y-5">
@@ -250,11 +470,21 @@ export default function TrialsPage() {
           {error}
         </div>
       )}
+      {canWrite && (
+        <RunTrialsForm
+          token={token}
+          onStarted={(batch) => {
+            setSelectedId(batch.id);
+            load();
+          }}
+        />
+      )}
       {!error && batches === null && <p className="text-sm text-slate-600">Loading results…</p>}
       {batches?.length === 0 && (
         <p className="text-sm text-slate-600">
-          No results yet. Start a test from the backend folder with{" "}
-          <code className="font-mono text-[13px]">uv run python -m app.cli.run_trials --help</code>
+          {canWrite
+            ? "No results yet. Pick an agent and a test above, then select Run trials."
+            : "No results yet. An engineer or admin can start a test here."}
         </p>
       )}
 
@@ -265,10 +495,10 @@ export default function TrialsPage() {
               <button
                 key={b.id}
                 type="button"
-                aria-pressed={b.id === selectedId}
+                aria-pressed={b.id === selected?.id}
                 onClick={() => setSelectedId(b.id)}
                 className={`w-full rounded-md border bg-white p-3 text-left ${
-                  b.id === selectedId
+                  b.id === selected?.id
                     ? "border-blue-600"
                     : "border-slate-200 hover:border-slate-400"
                 }`}
@@ -287,7 +517,16 @@ export default function TrialsPage() {
             ))}
           </nav>
           <div className="lg:col-span-8">
-            {selected && <Details key={selected.id} batch={selected} token={token} />}
+            {selected && (
+              <Details
+                key={selected.id}
+                batch={selected}
+                token={token}
+                workerOnline={workerOnline}
+                canStop={canWrite}
+                onChanged={load}
+              />
+            )}
           </div>
         </div>
       )}
