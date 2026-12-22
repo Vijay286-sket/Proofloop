@@ -22,6 +22,7 @@ ProofLoop/
 │   │   ├── database-schema.md                      # Domain schema & immutability triggers
 │   │   ├── authentication.md                       # Auth, Argon2id, JWT & RBAC design
 │   │   └── impact-and-release-engine.md            # Phases 8-9 impact & release architecture
+│   ├── developer-note.md                           # What changed lately, rules to keep, known gaps
 │   └── decisions/
 │       ├── ADR-0001-foundation-decisions.md        # Approved foundation decisions
 │       └── ADR-0002-queued-trials.md               # Background worker for repeated trials
@@ -30,7 +31,7 @@ ProofLoop/
 │   ├── pyproject.toml                              # Backend dependencies & tool config (uv)
 │   ├── uv.lock                                     # Locked Python dependency versions
 │   ├── requirements.txt                            # Pinned production requirements (exported from uv.lock)
-│   ├── alembic/                                    # Database migrations (head: c7d2f1a90b3e)
+│   ├── alembic/                                    # Database migrations (head: d1a4c86e2f57)
 │   ├── app/                                        # FastAPI app, models, impact engine, services, routes, CLI
 │   ├── demo_agents/                                # Trusted local invoice demo agents (v1 & v2-regressed)
 │   └── tests/                                      # Unit, integration, concurrency & E2E tests
@@ -146,6 +147,7 @@ npm run build
 
 - **Health:** `GET /health`, `GET /api/v1/health`
 - **Auth & Admin:** `POST /api/v1/auth/register`, `POST /api/v1/auth/login`, `GET /api/v1/auth/me`, `PATCH /api/v1/admin/users/{user_id}/role`, `PATCH /api/v1/admin/users/{user_id}/status`
+- **Projects (chosen with the `X-Project-ID` header):** `POST/GET /api/v1/projects`, `POST/GET /api/v1/project/members`, `DELETE /api/v1/project/members/{user_id}`, `POST/GET /api/v1/project/api-keys`, `DELETE /api/v1/project/api-keys/{key_id}`
 - **Agent Registry:** `POST/GET /api/v1/agents`, `GET/PATCH /api/v1/agents/{agent_id}`, `POST/GET /api/v1/agents/{agent_id}/versions`, `GET /api/v1/agents/{agent_id}/versions/{version_id}`
 - **Scenarios:** `POST/GET /api/v1/scenarios`, `GET/PATCH /api/v1/scenarios/{scenario_id}`, `POST/GET /api/v1/scenarios/{scenario_id}/versions`, `GET /api/v1/scenarios/{scenario_id}/versions/{version_id}/policies`
 - **Environments:** `POST/GET /api/v1/environments`, `POST /api/v1/environments/{environment_id}/versions`
