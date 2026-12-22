@@ -2,7 +2,13 @@
 
 from app.models.agent import Agent, AgentVersion
 from app.models.base import Base, ImmutabilityError, ImmutableRecordMixin
-from app.models.business_impact import BusinessImpact
+from app.models.business_impact import (
+    BusinessImpact,
+    BusinessImpactEvidence,
+    EvaluationImpactSummary,
+    ImpactSummaryHead,
+    TransactionImpactSummary,
+)
 from app.models.evaluation import Evaluation, EvaluationResult, EvaluationResultEvidence
 from app.models.execution import ExecutionEvent, TestRun
 from app.models.policy import Policy, PolicyVersion
@@ -15,12 +21,15 @@ __all__ = [
     "AgentVersion",
     "Base",
     "BusinessImpact",
+    "BusinessImpactEvidence",
     "Evaluation",
+    "EvaluationImpactSummary",
     "EvaluationResult",
     "EvaluationResultEvidence",
     "ExecutionEvent",
     "ImmutabilityError",
     "ImmutableRecordMixin",
+    "ImpactSummaryHead",
     "Policy",
     "PolicyVersion",
     "ReleaseAssessment",
@@ -29,5 +38,6 @@ __all__ = [
     "ScenarioVersion",
     "ScenarioVersionPolicy",
     "TestRun",
+    "TransactionImpactSummary",
     "User",
 ]

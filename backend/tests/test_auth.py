@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 from app.core.config import Settings
 from app.core.exceptions import AppError
 from app.core.security import create_access_token, hash_password
-from app.database.session import get_db
+from app.database.session import ProofLoopSession, get_db
 from app.main import create_app
 from app.models.user import User
 from app.services.auth_service import bootstrap_first_admin, update_user_role
@@ -60,7 +60,7 @@ def pg_engine() -> Generator[Engine, None, None]:
 def db_session(pg_engine: Engine) -> Generator[Session, None, None]:
     connection = pg_engine.connect()
     outer_tx = connection.begin()
-    session = Session(bind=connection, join_transaction_mode="create_savepoint")
+    session = ProofLoopSession(bind=connection, join_transaction_mode="create_savepoint")
     try:
         yield session
     finally:
@@ -280,7 +280,7 @@ def test_bootstrap_first_admin_and_refuse_duplicate(db_session: Session) -> None
 def test_concurrent_last_admin_demotion_is_serialized_and_blocked(pg_engine: Engine) -> None:
     """Two concurrent transactions cannot demote the last two admins to zero."""
     admin_ids: list[uuid.UUID] = []
-    with Session(pg_engine) as setup_db:
+    with ProofLoopSession(pg_engine) as setup_db:
         a1 = User(
             email=f"c1-{uuid.uuid4().hex[:8]}@example.com",
             full_name="Concurrent Admin 1",
@@ -300,7 +300,7 @@ def test_concurrent_last_admin_demotion_is_serialized_and_blocked(pg_engine: Eng
         admin_ids = [a1.id, a2.id]
 
     def _attempt_demote(target_id: uuid.UUID) -> str:
-        with Session(pg_engine) as s:
+        with ProofLoopSession(pg_engine) as s:
             try:
                 update_user_role(s, user_id=target_id, new_role="viewer")
             except AppError as exc:
@@ -313,7 +313,7 @@ def test_concurrent_last_admin_demotion_is_serialized_and_blocked(pg_engine: Eng
 
         assert sorted(results) == ["LAST_ADMIN_PROTECTED", "demoted"]
     finally:
-        with Session(pg_engine) as cleanup_db:
+        with ProofLoopSession(pg_engine) as cleanup_db:
             cleanup_db.execute(delete(User).where(User.id.in_(admin_ids)))
             cleanup_db.commit()
 
@@ -325,7 +325,7 @@ def test_concurrent_bootstrap_creates_at_most_one_admin(pg_engine: Engine) -> No
     def _attempt_bootstrap(idx: int) -> str:
         email = f"boot-{idx}-{uuid.uuid4().hex[:8]}@example.com"
         created_emails.append(email)
-        with Session(pg_engine) as s:
+        with ProofLoopSession(pg_engine) as s:
             try:
                 bootstrap_first_admin(
                     s,
@@ -343,7 +343,7 @@ def test_concurrent_bootstrap_creates_at_most_one_admin(pg_engine: Engine) -> No
 
         assert sorted(results) == ["ADMIN_ALREADY_EXISTS", "created"]
     finally:
-        with Session(pg_engine) as cleanup_db:
+        with ProofLoopSession(pg_engine) as cleanup_db:
             cleanup_db.execute(delete(User).where(User.email.in_(created_emails)))
             cleanup_db.commit()
 

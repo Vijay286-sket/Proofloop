@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 from app.core.config import Settings
 from app.core.exceptions import AppError
 from app.core.security import create_access_token, hash_password
-from app.database.session import get_db
+from app.database.session import ProofLoopSession, get_db
 from app.evaluation.contracts import CriterionEvaluation, EvaluationContext
 from app.evaluation.output_assertions import OutputAssertionEvaluator
 from app.evaluation.scoring import compute_score_summary
@@ -69,7 +69,7 @@ def pg_engine() -> Generator[Engine, None, None]:
 def db_session(pg_engine: Engine) -> Generator[Session, None, None]:
     connection = pg_engine.connect()
     outer_tx = connection.begin()
-    session = Session(bind=connection, join_transaction_mode="create_savepoint")
+    session = ProofLoopSession(bind=connection, join_transaction_mode="create_savepoint")
     try:
         yield session
     finally:
@@ -543,7 +543,7 @@ def test_full_evaluation_pipeline_policies_tools_evidence_and_rbac(
 
 def test_concurrent_duplicate_evaluation_is_blocked(pg_engine: Engine) -> None:
     """Two concurrent evaluation requests for the same TestRun create only one Evaluation."""
-    with Session(pg_engine) as setup_db:
+    with ProofLoopSession(pg_engine) as setup_db:
         user = User(
             email=f"ce-{uuid.uuid4().hex[:8]}@example.com",
             full_name="Concurrent Eval",
@@ -587,7 +587,7 @@ def test_concurrent_duplicate_evaluation_is_blocked(pg_engine: Engine) -> None:
         ids = (user.id, ag.id, sc.id, av.id, sv.id, run.id)
 
     def _run_eval(_: int) -> str:
-        with Session(pg_engine) as s:
+        with ProofLoopSession(pg_engine) as s:
             try:
                 create_evaluation(s, test_run_id=ids[5])
             except AppError as exc:
@@ -599,7 +599,7 @@ def test_concurrent_duplicate_evaluation_is_blocked(pg_engine: Engine) -> None:
             outcomes = list(pool.map(_run_eval, (1, 2)))
         assert sorted(outcomes) == ["EVALUATION_ALREADY_EXISTS", "created"]
     finally:
-        with Session(pg_engine) as cleanup_db:
+        with ProofLoopSession(pg_engine) as cleanup_db:
             for tbl in (
                 "evaluation_result_evidence",
                 "evaluation_results",

@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import Settings
 from app.core.security import create_access_token, hash_password
-from app.database.session import get_db
+from app.database.session import ProofLoopSession, get_db
 from app.main import create_app
 from app.models.base import ImmutabilityError
 from app.models.policy import Policy, PolicyVersion
@@ -64,7 +64,7 @@ def pg_engine() -> Generator[Engine, None, None]:
 def db_session(pg_engine: Engine) -> Generator[Session, None, None]:
     connection = pg_engine.connect()
     outer_tx = connection.begin()
-    session = Session(bind=connection, join_transaction_mode="create_savepoint")
+    session = ProofLoopSession(bind=connection, join_transaction_mode="create_savepoint")
     try:
         yield session
     finally:
@@ -487,7 +487,7 @@ def test_concurrent_scenario_version_creation_produces_sequential_numbers(
     pg_engine: Engine,
 ) -> None:
     """Two concurrent version creations serialize via FOR UPDATE and get versions 1 and 2."""
-    with Session(pg_engine) as setup_db:
+    with ProofLoopSession(pg_engine) as setup_db:
         user = User(
             email=f"conc-{uuid.uuid4().hex[:8]}@example.com",
             full_name="Concurrency Tester",
@@ -511,7 +511,7 @@ def test_concurrent_scenario_version_creation_produces_sequential_numbers(
     req = ScenarioVersionCreateRequest.model_validate(_valid_version_payload())
 
     def _create_one(_: int) -> int:
-        with Session(pg_engine) as s:
+        with ProofLoopSession(pg_engine) as s:
             created = create_scenario_version(
                 s,
                 scenario_id=scenario_id,
@@ -527,7 +527,7 @@ def test_concurrent_scenario_version_creation_produces_sequential_numbers(
     finally:
         # Clean up test rows in proofloop_test via temporary trigger disable on test DB only,
         # or leave proofloop_test clean by deleting child/parent rows inside proofloop_test.
-        with Session(pg_engine) as cleanup_db:
+        with ProofLoopSession(pg_engine) as cleanup_db:
             cleanup_db.execute(
                 text(
                     "ALTER TABLE scenario_versions DISABLE TRIGGER trg_scenario_versions_immutable"

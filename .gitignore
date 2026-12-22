@@ -32,10 +32,12 @@ service-account*.json
 id_rsa*
 id_ed25519*
 
-# Node / Frontend (deferred to Phase 12)
+# Node / Frontend
 node_modules/
 frontend/.next/
 frontend/out/
+frontend/next-env.d.ts
+*.tsbuildinfo
 
 # Databases & local artifacts
 *.db

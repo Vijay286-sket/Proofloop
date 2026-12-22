@@ -1,9 +1,9 @@
 """Synchronous SQLAlchemy 2.x database engine and readiness checks using psycopg v3."""
 
 import logging
-from collections.abc import Generator
+from collections.abc import Generator, Iterable, Sequence
 from dataclasses import dataclass
-from typing import Literal
+from typing import Any, Literal
 
 from fastapi import Request, status
 from sqlalchemy import Engine, create_engine, text
@@ -49,9 +49,72 @@ def create_db_engine(settings: Settings) -> Engine | None:
         return None
 
 
+def _protected_impact_models() -> tuple[type[Any], type[Any]]:
+    from app.models.business_impact import BusinessImpact, BusinessImpactEvidence
+
+    return (BusinessImpact, BusinessImpactEvidence)
+
+
+class ProofLoopSession(Session):
+    """Application Session subclass enforcing persistence integrity hooks.
+
+    Prohibits legacy bulk insert methods (`bulk_save_objects`, `bulk_insert_mappings`)
+    for `BusinessImpact` and `BusinessImpactEvidence` so per-instance provenance
+    validation and canonical snapshot hashing cannot be bypassed.
+    """
+
+    def bulk_save_objects(
+        self,
+        objects: Iterable[object],
+        return_defaults: bool = False,
+        update_changed_only: bool = True,
+        preserve_order: bool = True,
+    ) -> None:
+        materialized = list(objects)
+        protected = _protected_impact_models()
+        for obj in materialized:
+            if isinstance(obj, protected):
+                raise ValueError(
+                    f"Legacy bulk_save_objects is prohibited for {type(obj).__name__}; "
+                    "use Session.add() so persistence integrity hooks are enforced."
+                )
+        super().bulk_save_objects(
+            materialized,
+            return_defaults=return_defaults,
+            update_changed_only=update_changed_only,
+            preserve_order=preserve_order,
+        )
+
+    def bulk_insert_mappings(
+        self,
+        mapper: Any,
+        mappings: Sequence[dict[str, Any]],
+        return_defaults: bool = False,
+        render_nulls: bool = False,
+    ) -> None:
+        target_cls = getattr(mapper, "class_", mapper)
+        if target_cls in _protected_impact_models():
+            raise ValueError(
+                f"Legacy bulk_insert_mappings is prohibited for {target_cls.__name__}; "
+                "use Session.add() so persistence integrity hooks are enforced."
+            )
+        super().bulk_insert_mappings(
+            mapper,
+            mappings,
+            return_defaults=return_defaults,
+            render_nulls=render_nulls,
+        )
+
+
 def create_session_factory(engine: Engine) -> sessionmaker[Session]:
     """Create a SQLAlchemy session factory bound to the given engine."""
-    return sessionmaker(bind=engine, autoflush=False, autocommit=False, expire_on_commit=False)
+    return sessionmaker(
+        bind=engine,
+        class_=ProofLoopSession,
+        autoflush=False,
+        autocommit=False,
+        expire_on_commit=False,
+    )
 
 
 def get_db_session(session_factory: sessionmaker[Session]) -> Generator[Session, None, None]:

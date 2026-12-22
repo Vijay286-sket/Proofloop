@@ -12,6 +12,8 @@ from app.api.routes.agents import router as agents_router
 from app.api.routes.auth import router as auth_router
 from app.api.routes.evaluations import router as evaluations_router
 from app.api.routes.health import liveness_router, readiness_router
+from app.api.routes.impacts import router as impacts_router
+from app.api.routes.release_assessments import router as release_assessments_router
 from app.api.routes.runs import router as runs_router
 from app.api.routes.scenarios import router as scenarios_router
 from app.core.config import Settings, get_settings
@@ -90,6 +92,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(scenarios_router, prefix=app_settings.api_v1_prefix)
     app.include_router(runs_router, prefix=app_settings.api_v1_prefix)
     app.include_router(evaluations_router, prefix=app_settings.api_v1_prefix)
+    app.include_router(impacts_router, prefix=app_settings.api_v1_prefix)
+    app.include_router(release_assessments_router, prefix=app_settings.api_v1_prefix)
 
     return app
 

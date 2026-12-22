@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import Settings
 from app.core.security import create_access_token, hash_password
-from app.database.session import get_db
+from app.database.session import ProofLoopSession, get_db
 from app.main import create_app
 from app.models.base import ImmutabilityError
 from app.models.user import User
@@ -58,7 +58,7 @@ def pg_engine() -> Generator[Engine, None, None]:
 def db_session(pg_engine: Engine) -> Generator[Session, None, None]:
     connection = pg_engine.connect()
     outer_tx = connection.begin()
-    session = Session(bind=connection, join_transaction_mode="create_savepoint")
+    session = ProofLoopSession(bind=connection, join_transaction_mode="create_savepoint")
     try:
         yield session
     finally:

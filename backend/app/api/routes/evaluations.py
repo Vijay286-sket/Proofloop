@@ -4,10 +4,12 @@ import uuid
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query, status
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.api.dependencies.auth import require_roles
 from app.database.session import get_db
+from app.models.evaluation import Evaluation
 from app.models.user import User
 from app.schemas.evaluation import (
     EvaluationCreateRequest,
@@ -38,6 +40,26 @@ def start_evaluation(
 ) -> EvaluationResponse:
     """Run deterministic evaluators against a terminal TestRun and persist results."""
     return create_evaluation(db, test_run_id=payload.test_run_id)
+
+
+@router.get(
+    "",
+    response_model=list[EvaluationResponse],
+    status_code=status.HTTP_200_OK,
+    summary="List evaluations with pagination",
+)
+def list_evaluations(
+    db: Annotated[Session, Depends(get_db)],
+    _user: Annotated[User, Depends(require_roles("admin", "engineer", "stakeholder", "viewer"))],
+    limit: Annotated[int, Query(ge=1, le=200)] = 50,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> list[EvaluationResponse]:
+    rows = list(
+        db.scalars(
+            select(Evaluation).order_by(Evaluation.created_at.desc()).limit(limit).offset(offset)
+        )
+    )
+    return [get_evaluation(db, evaluation_id=row.id) for row in rows]
 
 
 @router.get(

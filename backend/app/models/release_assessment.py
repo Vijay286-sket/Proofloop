@@ -7,6 +7,7 @@ from sqlalchemy import (
     CheckConstraint,
     ForeignKey,
     ForeignKeyConstraint,
+    Integer,
     PrimaryKeyConstraint,
     String,
     Text,
@@ -28,13 +29,20 @@ class ReleaseAssessment(UUIDPrimaryKeyMixin, CreatedAtMixin, ImmutableRecordMixi
     __tablename__ = "release_assessments"
     __table_args__ = (
         CheckConstraint(
-            "status IN ('ready', 'ready_with_conditions', 'not_recommended')",
+            "status IN ('ready', 'ready_with_conditions', "
+            "'not_recommended', 'insufficient_evidence')",
             name="valid_release_status",
         ),
+        CheckConstraint("version_number >= 1", name="positive_version_number"),
         UniqueConstraint(
             "agent_version_id",
             "id",
             name="uq_release_assessments_agent_version_id_id",
+        ),
+        UniqueConstraint(
+            "agent_version_id",
+            "version_number",
+            name="uq_release_assessments_agent_ver_version",
         ),
     )
 
@@ -43,6 +51,12 @@ class ReleaseAssessment(UUIDPrimaryKeyMixin, CreatedAtMixin, ImmutableRecordMixi
         ForeignKey("agent_versions.id", ondelete="RESTRICT"),
         nullable=False,
         index=True,
+    )
+    version_number: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        default=1,
+        server_default="1",
     )
     status: Mapped[str] = mapped_column(String(32), nullable=False)
     thresholds_config: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)

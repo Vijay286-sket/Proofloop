@@ -34,6 +34,11 @@ class TestRun(UUIDPrimaryKeyMixin, CreatedAtMixin, Base):
             name="valid_status",
         ),
         UniqueConstraint("agent_version_id", "id", name="uq_test_runs_agent_version_id_id"),
+        UniqueConstraint(
+            "id",
+            "scenario_version_id",
+            name="uq_test_runs_id_scenario_version_id",
+        ),
         Index("ix_test_runs_agent_version_created", "agent_version_id", "created_at"),
         Index("ix_test_runs_scenario_version_created", "scenario_version_id", "created_at"),
     )

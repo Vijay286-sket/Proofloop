@@ -13,6 +13,7 @@ from sqlalchemy import Engine, create_engine, text
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.orm import Session
 
+from app.database.session import ProofLoopSession
 from app.models import (
     Agent,
     AgentVersion,
@@ -73,7 +74,7 @@ def db_session(pg_engine: Engine) -> Generator[Session, None, None]:
     """Provide an isolated transactional session rolled back after each test."""
     connection = pg_engine.connect()
     outer_tx = connection.begin()
-    session = Session(bind=connection, join_transaction_mode="create_savepoint")
+    session = ProofLoopSession(bind=connection, join_transaction_mode="create_savepoint")
     try:
         yield session
     finally:
