@@ -1,25 +1,17 @@
 import type { Metadata } from "next";
 import "./globals.css";
-import { AuthProvider } from "@/components/AuthContext";
-import { AppShell } from "@/components/AppShell";
+import { SessionProvider } from "@/lib/session";
 
 export const metadata: Metadata = {
-  title: "ProofLoop — AI Agent Decision Assurance Platform",
-  description:
-    "Evidence-backed AI agent evaluation, business impact calculation, and release readiness.",
+  title: "ProofLoop",
+  description: "Test AI agents in pretend environments before you release them.",
 };
 
-export default function RootLayout({
-  children,
-}: Readonly<{
-  children: React.ReactNode;
-}>) {
+export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
     <html lang="en">
       <body className="antialiased">
-        <AuthProvider>
-          <AppShell>{children}</AppShell>
-        </AuthProvider>
+        <SessionProvider>{children}</SessionProvider>
       </body>
     </html>
   );

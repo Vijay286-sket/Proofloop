@@ -2,7 +2,7 @@
 
 **AI Agent Decision Assurance Platform** — tests whether AI agents behave correctly, captures observable execution evidence, quantifies simulated financial, operational, and compliance impact, and recommends production release readiness.
 
-> Status: **Phases 0–10 & Docker Deployment** implemented and verified. Includes FastAPI backend, PostgreSQL schema & migrations, deterministic evaluation engine, business impact & aggregation engine, release assessment engine, Next.js enterprise dashboard, invoice-processing demo, and Docker Compose stack. See [AGENTS.md](AGENTS.md) for the architecture charter.
+> Status: **Phases 0–10 & Docker Deployment** implemented and verified. Includes FastAPI backend, PostgreSQL schema & migrations, deterministic evaluation engine, business impact & aggregation engine, release assessment engine, Next.js web console, and Docker Compose stack. See [AGENTS.md](AGENTS.md) for the architecture charter.
 
 ---
 
@@ -12,7 +12,7 @@
 ProofLoop/
 ├── AGENTS.md                                       # Architecture & implementation charter
 ├── README.md                                       # Project overview, setup & walkthrough
-├── docker-compose.yml                              # Full stack: Postgres, Backend, Frontend, Nginx
+├── docker-compose.yml                              # Full stack: Postgres, Backend, Worker, Frontend, Nginx
 ├── .env.example                                    # Documented environment variables template
 ├── .gitignore                                      # Git ignore rules (secrets, venvs, caches)
 ├── nginx/
@@ -22,21 +22,25 @@ ProofLoop/
 │   │   ├── database-schema.md                      # Domain schema & immutability triggers
 │   │   ├── authentication.md                       # Auth, Argon2id, JWT & RBAC design
 │   │   └── impact-and-release-engine.md            # Phases 8-9 impact & release architecture
+│   ├── developer-note.md                           # What changed lately, rules to keep, known gaps
 │   └── decisions/
-│       └── ADR-0001-foundation-decisions.md        # Approved foundation decisions
+│       ├── ADR-0001-foundation-decisions.md        # Approved foundation decisions
+│       ├── ADR-0002-queued-trials.md               # Background worker for repeated trials
+│       └── ADR-0003-external-agents-and-intelligence.md
 ├── backend/
 │   ├── Dockerfile                                  # Backend container image
 │   ├── pyproject.toml                              # Backend dependencies & tool config (uv)
 │   ├── uv.lock                                     # Locked Python dependency versions
 │   ├── requirements.txt                            # Pinned production requirements (exported from uv.lock)
-│   ├── alembic/                                    # Database migrations (head: aa199ae4b319)
+│   ├── alembic/                                    # Database migrations (head: e3a9b7c41d20)
 │   ├── app/                                        # FastAPI app, models, impact engine, services, routes, CLI
-│   ├── demo_agents/                                # Trusted local invoice demo agents (v1 & v2-regressed)
-│   └── tests/                                      # Unit, integration, concurrency & E2E tests (104 tests)
+│   └── tests/                                      # Unit, integration, concurrency & E2E tests
+├── sdk/                                            # Python SDK for agents on your own machine
+├── saras_agent/                                    # Sample AI on-call team, tested end to end with ProofLoop
 └── frontend/
     ├── Dockerfile                                  # Next.js standalone container image
-    ├── package.json                                # Next.js 15, React 19, Tailwind CSS, Recharts
-    └── src/                                        # Enterprise UI (Command Centre, Trace Explorer, Ledgers, Reports)
+    ├── package.json                                # Next.js 15, React 19, Tailwind CSS
+    └── src/                                        # Web console: agents, tests, environments, runs, settings
 ```
 
 ---
@@ -52,20 +56,21 @@ ProofLoop/
 
 ## Quick Start with Docker Compose (Recommended)
 
-1. Build and start PostgreSQL, FastAPI backend (runs `alembic upgrade head` automatically), Next.js frontend, and Nginx:
+1. Copy `.env.example` to `.env` and set `JWT_SECRET_KEY` to a random value. Docker Compose refuses to start without it:
+   ```powershell
+   Copy-Item .env.example .env
+   python -c "import secrets; print(secrets.token_urlsafe(48))"
+   ```
+
+2. Build and start PostgreSQL, FastAPI backend (runs `alembic upgrade head` automatically), Next.js frontend, and Nginx:
    ```powershell
    docker compose up --build -d
    docker compose ps
    ```
 
-2. Bootstrap the first administrator interactively (never pass passwords as CLI arguments):
+3. Bootstrap the first administrator interactively (never pass passwords as CLI arguments):
    ```powershell
    docker compose exec -it backend uv run --no-sync python -m app.cli.bootstrap_admin
-   ```
-
-3. *(Optional)* Seed the built-in Invoice Processing client demo (`v1.0.0` compliant vs `v2.0.0-regressed`, `₹1,20,000` invoice vs `₹90,000` PO, `₹30,000.00` simulated excess exposure, and `ready` vs `not_recommended` release assessments):
-   ```powershell
-   docker compose exec -T backend uv run --no-sync python -m app.cli.seed_demo
    ```
 
 4. Access the running platform:
@@ -75,16 +80,41 @@ ProofLoop/
 
 ---
 
-## First User Journey (In the Frontend UI)
+## First User Journey (In the Web Console)
 
-1. **Sign In (`/login`):** Sign in with your `admin` or `engineer` account.
-2. **Register an Agent & Version (`/agents`):**
-   - Fill in **Slug**, **Name**, and **Domain** and click **Register Agent**.
-   - Select the agent, then use the inline **Add Version** form (`Version`: `v1.0.0`, `Adapter`: `custom_python`, `Entrypoint`: `demo_agents.invoice_agent:run_v1`, `Model`: `policy-compliant-v1`) and click **Add Version**.
-3. **Execute a Test Run & Inspect Trace (`/runs`):** Select the Agent Version and a Scenario Version, click **Execute Run**, and inspect the ordered observable event timeline and final output.
-4. **Check Evaluations (`/evaluations`):** Select the Test Run, click **Evaluate Run**, and inspect the structured criterion table (`ALL`, `FAIL`, `PASS`, `UNEVALUABLE`, mandatory vs advisory gates).
-5. **Calculate Business Impact (`/impacts`):** Click **Calculate & Summarize** to view Financial Exposure (`Decimal` + currency + snapshot hash), Operational Rework, and Compliance Violations, plus stale/unknown tracking.
-6. **Generate Release Decision (`/release-assessments`) & Reports (`/reports`):** Generate a formal Release Decision Document (`ready`, `ready_with_conditions`, `not_recommended`, `insufficient_evidence`) and compare agent versions in **Assurance Reports**.
+The console uses short words for the API's terms:
+
+| Console | API |
+|---|---|
+| Test | Scenario |
+| Rule | Acceptance criterion |
+| Run | Trial batch |
+| Trial | Test run |
+
+1. **Sign in.** An empty project shows the next four steps on the **Overview** page.
+2. **Connect your agent** (**Agents → Connect agent**). Give the Python file and the function that runs it. The project must allow local code, and the file's top folder must be listed in `ALLOWED_AGENT_ENTRYPOINT_PREFIXES`.
+3. **Add an environment** (**Environments → Add environment**). This is a Python class that pretends to be the systems your agent works on. Every test needs one. The page shows an example.
+4. **Write a test** (**Tests → New test**). Choose an environment, the task and the starting state. Then add rules for what must be true afterwards. ProofLoop reads the available tools from the environment's code.
+5. **Run it** (**Runs → New run**). Choose the agent version, the tests and the number of trials. The worker must be running.
+6. **Read the result.** The run page shows the verdict, how often each rule was broken, and a log of each trial. The log marks the action that broke a rule.
+7. **Change the agent and compare.** Add a version, run the same tests, then use **Compare** at the bottom of a run page.
+8. **Decide about the release.** The agent's page can save a release report over all of its tests.
+
+Members, API keys and projects are under **Settings**.
+
+---
+
+## Agents That Run Elsewhere
+
+| Connection | How it works |
+|---|---|
+| Web address | ProofLoop calls your agent once per step |
+| SDK | Your machine asks ProofLoop for waiting trials and runs them |
+| Recording | You upload or export what the agent did |
+
+Details, including the request format and OpenTelemetry setup: [docs/architecture/external-agents-and-intelligence.md](docs/architecture/external-agents-and-intelligence.md).
+
+A model is optional. With one configured, ProofLoop can judge wording, explain failures, suggest tests and summarize reports. Set `LLM_BASE_URL`, `LLM_API_KEY` and `LLM_MODEL` in `.env`.
 
 ---
 
@@ -104,7 +134,12 @@ ProofLoop/
    uv run uvicorn app.main:app --reload --port 8000
    ```
 
-3. Install and start the frontend (from `frontend/`):
+3. In a second terminal, start the worker from `backend/`. It does the runs that people start in the web console:
+   ```powershell
+   uv run python -m app.cli.worker
+   ```
+
+4. Install and start the frontend (from `frontend/`):
    ```powershell
    npm install
    npm run dev
@@ -131,10 +166,15 @@ npm run build
 
 ## Implemented API Surface
 
+- **Agents elsewhere:** `POST /api/v1/agent-link/claim`, `POST /api/v1/agent-link/runs/{run_id}/tools/{tool}`, `POST .../complete`, `POST /api/v1/traces`, `POST /api/v1/ingest/traces`, `POST /api/v1/ingest/otlp/v1/traces`
+- **Model-assisted:** `GET /api/v1/intelligence/status`, `POST/GET /api/v1/knowledge`, `GET /api/v1/knowledge/search`, `POST/GET /api/v1/runs/{run_id}/analysis`, `POST /api/v1/test-drafts`, `GET /api/v1/trial-batches/{batch_id}/report`, `POST/GET /api/v1/release-assessments/{id}/decisions`
 - **Health:** `GET /health`, `GET /api/v1/health`
 - **Auth & Admin:** `POST /api/v1/auth/register`, `POST /api/v1/auth/login`, `GET /api/v1/auth/me`, `PATCH /api/v1/admin/users/{user_id}/role`, `PATCH /api/v1/admin/users/{user_id}/status`
+- **Projects (chosen with the `X-Project-ID` header):** `POST/GET /api/v1/projects`, `POST/GET /api/v1/project/members`, `DELETE /api/v1/project/members/{user_id}`, `POST/GET /api/v1/project/api-keys`, `DELETE /api/v1/project/api-keys/{key_id}`
 - **Agent Registry:** `POST/GET /api/v1/agents`, `GET/PATCH /api/v1/agents/{agent_id}`, `POST/GET /api/v1/agents/{agent_id}/versions`, `GET /api/v1/agents/{agent_id}/versions/{version_id}`
 - **Scenarios:** `POST/GET /api/v1/scenarios`, `GET/PATCH /api/v1/scenarios/{scenario_id}`, `POST/GET /api/v1/scenarios/{scenario_id}/versions`, `GET /api/v1/scenarios/{scenario_id}/versions/{version_id}/policies`
+- **Environments:** `POST/GET /api/v1/environments`, `POST /api/v1/environments/{environment_id}/versions`
+- **Trial Batches (run by `python -m app.cli.worker`):** `POST/GET /api/v1/trial-batches`, `GET /api/v1/trial-batches/{batch_id}`, `POST /api/v1/trial-batches/{batch_id}/stop`
 - **Execution & Traces:** `POST/GET /api/v1/runs`, `GET /api/v1/runs/{run_id}`, `GET /api/v1/runs/{run_id}/events`
 - **Evaluations:** `POST/GET /api/v1/evaluations`, `GET /api/v1/evaluations/{evaluation_id}`, `GET .../results`, `GET .../evidence`
 - **Business Impact & Aggregation:** `POST /api/v1/impacts/evaluations/{evaluation_id}/calculate`, `GET /api/v1/impacts/runs/{test_run_id}`, `GET /api/v1/impacts/{impact_id}`, `GET /api/v1/impacts/groups/{impact_group_id}/history`, `POST /api/v1/impacts/{impact_id}/recalculate`, `GET/POST .../transactions/{transaction_key}/summary(/rebuild)`, `GET/POST .../evaluations/{evaluation_id}/summary(/rebuild)`, `GET .../summary/history`
@@ -145,9 +185,9 @@ npm run build
 ## Known Limitations & Security Boundary
 
 - **Trusted Local Execution Only:** The MVP `custom_python` and `langgraph` adapters execute trusted local agent code in-process with `ToolProxy` and entrypoint prefix allowlists. They are **not** an OS/container security sandbox against malicious Python code.
-- **Simulated Financial Data:** All invoice, PO, vendor, and payment operations run against `MockToolEnvironment`; no real payment system is connected.
+- **Pretend worlds only:** An agent under test uses the tools of a registered environment. Nothing real changes, as long as the environment's own code touches nothing real.
 - **Human Release Authority:** ProofLoop generates evidence-backed recommendations (`ready`, `ready_with_conditions`, `not_recommended`, `insufficient_evidence`). Humans retain final release authority; no automatic deployment occurs.
 
 ## Architecture Decisions
 
-Recorded in [docs/decisions/ADR-0001-foundation-decisions.md](docs/decisions/ADR-0001-foundation-decisions.md) and [docs/architecture/impact-and-release-engine.md](docs/architecture/impact-and-release-engine.md).
+Recorded in [docs/decisions/ADR-0001-foundation-decisions.md](docs/decisions/ADR-0001-foundation-decisions.md), [docs/decisions/ADR-0002-queued-trials.md](docs/decisions/ADR-0002-queued-trials.md) and [docs/architecture/impact-and-release-engine.md](docs/architecture/impact-and-release-engine.md).

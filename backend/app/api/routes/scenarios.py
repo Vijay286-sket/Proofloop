@@ -3,7 +3,7 @@
 import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, Query, Request, status
 from sqlalchemy.orm import Session
 
 from app.api.dependencies.auth import require_roles
@@ -121,6 +121,7 @@ def patch_scenario(
 def post_scenario_version(
     scenario_id: uuid.UUID,
     payload: ScenarioVersionCreateRequest,
+    request: Request,
     db: Annotated[Session, Depends(get_db)],
     current_user: Annotated[User, Depends(require_roles("admin", "engineer"))],
 ) -> ScenarioVersionResponse:
@@ -130,6 +131,7 @@ def post_scenario_version(
         scenario_id=scenario_id,
         payload=payload,
         user_id=current_user.id,
+        settings=request.app.state.settings,
     )
 
 

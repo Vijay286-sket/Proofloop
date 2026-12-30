@@ -31,6 +31,10 @@ class TestRunResponse(BaseModel):
     output_payload: dict[str, Any] | None
     error_summary: dict[str, Any] | None
     execution_metadata: dict[str, Any]
+    batch_id: uuid.UUID | None
+    trial_number: int | None
+    final_state: dict[str, Any] | None
+    invalid_reason: str | None
     started_at: datetime | None
     completed_at: datetime | None
     created_at: datetime
@@ -55,6 +59,7 @@ class ExecutionEventResponse(BaseModel):
     sequence_no: int
     event_type: str
     source_framework: str
+    actor: str | None
     payload: dict[str, Any]
     observed_at: datetime
     created_at: datetime

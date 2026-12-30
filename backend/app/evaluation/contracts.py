@@ -14,7 +14,7 @@ DbOutcome = Literal["pass", "fail", "error", "not_applicable"]
 ResultStatus = Literal["passed", "failed", "unevaluable"]
 SeverityLabel = Literal["mandatory", "advisory"]
 
-EVALUATOR_VERSION = "deterministic-v1.0.0"
+EVALUATOR_VERSION = "deterministic-v1.1.0"
 
 
 @dataclass(frozen=True, slots=True)

@@ -31,18 +31,8 @@ class ImpactDispatcher:
 
         rules_to_run: list[tuple[PolicyVersion | None, ImpactRuleConfig]] = list(configured_rules)
         if not rules_to_run:
-            # Default deterministic assurance rules when policies have no explicit impact_rules
+            # Without explicit impact_rules, only report broken rules. Money needs a policy.
             rules_to_run = [
-                (
-                    None,
-                    ImpactRuleConfig(
-                        rule_id="DEFAULT-FIN-EXCESS-PO",
-                        rule_type="financial_exposure",
-                        formula_id="FIN-EXCESS-PO",
-                        formula_version="1.0",
-                        required_inputs=["invoice_amount", "purchase_order_amount"],
-                    ),
-                ),
                 (
                     None,
                     ImpactRuleConfig(

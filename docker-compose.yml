@@ -22,7 +22,12 @@ services:
     environment:
       APP_ENV: ${APP_ENV:-production}
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-changeme}@postgres:5432/${POSTGRES_DB:-proofloop}
-      JWT_SECRET_KEY: ${JWT_SECRET_KEY:-replace-with-32-plus-char-random-secret-key}
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:?Set JWT_SECRET_KEY in .env (see README)}
+      ALLOWED_REMOTE_AGENT_HOSTS: ${ALLOWED_REMOTE_AGENT_HOSTS:-[]}
+      LLM_BASE_URL: ${LLM_BASE_URL:-}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_MODEL: ${LLM_MODEL:-}
+      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-}
       CORS_ORIGINS: '["http://localhost","http://localhost:3000"]'
     depends_on:
       postgres:
@@ -32,6 +37,26 @@ services:
       interval: 10s
       timeout: 5s
       retries: 5
+
+  worker:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    command: ["uv", "run", "--no-sync", "python", "-m", "app.cli.worker"]
+    environment:
+      APP_ENV: ${APP_ENV:-production}
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-changeme}@postgres:5432/${POSTGRES_DB:-proofloop}
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:?Set JWT_SECRET_KEY in .env (see README)}
+      ALLOWED_REMOTE_AGENT_HOSTS: ${ALLOWED_REMOTE_AGENT_HOSTS:-[]}
+      LLM_BASE_URL: ${LLM_BASE_URL:-}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_MODEL: ${LLM_MODEL:-}
+      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-}
+    restart: unless-stopped
+    depends_on:
+      # The backend applies the database migrations.
+      backend:
+        condition: service_healthy
 
   frontend:
     build:

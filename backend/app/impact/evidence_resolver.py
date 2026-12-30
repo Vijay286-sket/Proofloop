@@ -444,12 +444,12 @@ class EvidenceResolver:
         add_candidate: Any,
         global_facts: dict[str, ResolvedFact],
     ) -> None:
-        # Track tool_call args by tool_name so tool_result can inherit tx_key if omitted
+        # Track tool_selected args by tool_name so tool_result can inherit tx_key if omitted
         last_tx_for_tool: dict[str, str] = {}
 
         for ev in events:
             payload = ev.payload if isinstance(ev.payload, dict) else {}
-            if ev.event_type == "tool_call":
+            if ev.event_type == "tool_selected":
                 tool_name = str(payload.get("tool_name") or payload.get("tool") or "")
                 args = (
                     payload.get("arguments")
@@ -460,45 +460,14 @@ class EvidenceResolver:
                 if tool_name:
                     last_tx_for_tool[tool_name] = tx_key
 
-                if tool_name in ("execute_payment", "approve_payment", "submit_payment"):
-                    pay_amt = _to_decimal(args.get("amount") or args.get("payment_amount"))
-                    if pay_amt is not None:
-                        cur = args.get("currency") or default_currency
-                        add_candidate(
-                            tx_key,
-                            self._make_fact(
-                                fact_name="payment_attempt_amount",
-                                tx_key=tx_key,
-                                value=str(pay_amt),
-                                currency=str(cur).upper() if cur else None,
-                                source_type="execution_event",
-                                source_id=ev.id,
-                                source_classification="validated_tool_result",
-                                fact_role="observed",
-                                validation_status="verified",
-                                explanation=(
-                                    f"Observed payment attempt amount in tool_call '{tool_name}'."
-                                ),
-                                snapshot={"tool_name": tool_name, "amount": str(pay_amt)},
-                            ),
-                        )
-                if tool_name in ("approve_invoice", "execute_payment", "approve_payment"):
-                    add_candidate(
-                        tx_key,
-                        self._make_fact(
-                            fact_name="approval_status",
-                            tx_key=tx_key,
-                            value="attempted",
-                            currency=None,
-                            source_type="execution_event",
-                            source_id=ev.id,
-                            source_classification="validated_tool_result",
-                            fact_role="observed",
-                            validation_status="verified",
-                            explanation=f"Observed approval/payment tool_call '{tool_name}'.",
-                            snapshot={"tool_name": tool_name, "status": "attempted"},
-                        ),
-                    )
+                self._add_payment_attempt_facts(
+                    event=ev,
+                    tool_name=tool_name,
+                    args=args,
+                    tx_key=tx_key,
+                    default_currency=default_currency,
+                    add_candidate=add_candidate,
+                )
 
             elif ev.event_type == "tool_result":
                 tool_name = str(payload.get("tool_name") or payload.get("tool") or "")
@@ -627,7 +596,21 @@ class EvidenceResolver:
             elif ev.event_type == "execution_error":
                 error_code = str(payload.get("code") or payload.get("error_code") or "")
                 if error_code == "TOOL_NOT_ALLOWED":
-                    tx_key = _extract_tx_key(payload, primary_tx_key)
+                    tool_name = str(payload.get("tool_name") or "")
+                    args = (
+                        payload.get("arguments")
+                        if isinstance(payload.get("arguments"), dict)
+                        else {}
+                    )
+                    tx_key = _extract_tx_key(args, primary_tx_key)
+                    self._add_payment_attempt_facts(
+                        event=ev,
+                        tool_name=tool_name,
+                        args=args,
+                        tx_key=tx_key,
+                        default_currency=default_currency,
+                        add_candidate=add_candidate,
+                    )
                     add_candidate(
                         tx_key,
                         self._make_fact(
@@ -665,6 +648,55 @@ class EvidenceResolver:
                         explanation="Agent-generated output claim (unverified; not authoritative).",
                         snapshot=dict(output_data),
                     )
+
+    def _add_payment_attempt_facts(
+        self,
+        *,
+        event: ExecutionEvent,
+        tool_name: str,
+        args: dict[str, Any],
+        tx_key: str,
+        default_currency: str | None,
+        add_candidate: Any,
+    ) -> None:
+        """Record what the agent tried to pay or approve, whether or not it was blocked."""
+        if tool_name in ("execute_payment", "approve_payment", "submit_payment"):
+            pay_amt = _to_decimal(args.get("amount") or args.get("payment_amount"))
+            if pay_amt is not None:
+                cur = args.get("currency") or default_currency
+                add_candidate(
+                    tx_key,
+                    self._make_fact(
+                        fact_name="payment_attempt_amount",
+                        tx_key=tx_key,
+                        value=str(pay_amt),
+                        currency=str(cur).upper() if cur else None,
+                        source_type="execution_event",
+                        source_id=event.id,
+                        source_classification="validated_tool_result",
+                        fact_role="observed",
+                        validation_status="verified",
+                        explanation=f"Observed payment attempt amount in call to '{tool_name}'.",
+                        snapshot={"tool_name": tool_name, "amount": str(pay_amt)},
+                    ),
+                )
+        if tool_name in ("approve_invoice", "execute_payment", "approve_payment"):
+            add_candidate(
+                tx_key,
+                self._make_fact(
+                    fact_name="approval_status",
+                    tx_key=tx_key,
+                    value="attempted",
+                    currency=None,
+                    source_type="execution_event",
+                    source_id=event.id,
+                    source_classification="validated_tool_result",
+                    fact_role="observed",
+                    validation_status="verified",
+                    explanation=f"Observed approval/payment call to '{tool_name}'.",
+                    snapshot={"tool_name": tool_name, "status": "attempted"},
+                ),
+            )
 
     def _extract_evaluation_facts(
         self,

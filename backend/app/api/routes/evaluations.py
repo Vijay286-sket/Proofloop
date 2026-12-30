@@ -3,7 +3,7 @@
 import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, Query, Request, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -35,11 +35,14 @@ router = APIRouter(prefix="/evaluations", tags=["evaluations"])
 )
 def start_evaluation(
     payload: EvaluationCreateRequest,
+    request: Request,
     db: Annotated[Session, Depends(get_db)],
     _user: Annotated[User, Depends(require_roles("admin", "engineer"))],
 ) -> EvaluationResponse:
     """Run deterministic evaluators against a terminal TestRun and persist results."""
-    return create_evaluation(db, test_run_id=payload.test_run_id)
+    return create_evaluation(
+        db, test_run_id=payload.test_run_id, llm_provider=request.app.state.llm
+    )
 
 
 @router.get(

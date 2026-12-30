@@ -23,8 +23,10 @@ from app.models.base import (
     TimestampMixin,
     UUIDPrimaryKeyMixin,
 )
+from app.models.project import project_id_column
 
 if TYPE_CHECKING:
+    from app.models.environment import EnvironmentVersion
     from app.models.policy import PolicyVersion
 
 
@@ -32,8 +34,10 @@ class Scenario(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     """Logical evaluation scenario and failure category."""
 
     __tablename__ = "scenarios"
+    __table_args__ = (UniqueConstraint("project_id", "slug", name="uq_scenarios_project_slug"),)
 
-    slug: Mapped[str] = mapped_column(String(100), nullable=False, unique=True)
+    project_id: Mapped[uuid.UUID] = project_id_column()
+    slug: Mapped[str] = mapped_column(String(100), nullable=False)
     name: Mapped[str] = mapped_column(String(200), nullable=False)
     category: Mapped[str] = mapped_column(String(100), nullable=False)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -61,6 +65,7 @@ class ScenarioVersion(UUIDPrimaryKeyMixin, CreatedAtMixin, ImmutableRecordMixin,
             name="uq_scenario_versions_scenario_version",
         ),
         CheckConstraint("version_number >= 1", name="positive_version_number"),
+        CheckConstraint("timeout_seconds BETWEEN 1 AND 600", name="valid_timeout_seconds"),
     )
 
     scenario_id: Mapped[uuid.UUID] = mapped_column(
@@ -91,12 +96,24 @@ class ScenarioVersion(UUIDPrimaryKeyMixin, CreatedAtMixin, ImmutableRecordMixin,
         nullable=False,
         default=dict,
     )
+    # None only in versions made before environments were required. They cannot run.
+    environment_version_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey(
+            "environment_versions.id",
+            name="fk_scenario_versions_environment_version",
+            ondelete="RESTRICT",
+        ),
+        nullable=True,
+    )
+    timeout_seconds: Mapped[int | None] = mapped_column(Integer, nullable=True)
     created_by: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("users.id", ondelete="RESTRICT"),
         nullable=False,
     )
 
+    environment_version: Mapped["EnvironmentVersion | None"] = relationship()
     scenario: Mapped["Scenario"] = relationship(back_populates="versions")
     policy_links: Mapped[list["ScenarioVersionPolicy"]] = relationship(
         back_populates="scenario_version",

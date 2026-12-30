@@ -39,6 +39,10 @@ class TestRun(UUIDPrimaryKeyMixin, CreatedAtMixin, Base):
             "scenario_version_id",
             name="uq_test_runs_id_scenario_version_id",
         ),
+        UniqueConstraint("batch_id", "trial_number", name="uq_test_runs_batch_trial"),
+        CheckConstraint(
+            "(batch_id IS NULL) = (trial_number IS NULL)", name="trial_number_with_batch"
+        ),
         Index("ix_test_runs_agent_version_created", "agent_version_id", "created_at"),
         Index("ix_test_runs_scenario_version_created", "scenario_version_id", "created_at"),
     )
@@ -66,6 +70,18 @@ class TestRun(UUIDPrimaryKeyMixin, CreatedAtMixin, Base):
         nullable=False,
         default=dict,
     )
+    batch_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("trial_batches.id", ondelete="RESTRICT"),
+        nullable=True,
+    )
+    trial_number: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # The state of the world when the run ended. None means it was not recorded.
+    final_state: Mapped[dict[str, Any] | None] = mapped_column(
+        JSONB(none_as_null=True), nullable=True
+    )
+    # Why the run says nothing about the agent, such as a model provider outage.
+    invalid_reason: Mapped[str | None] = mapped_column(String(200), nullable=True)
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
@@ -96,6 +112,7 @@ class ExecutionEvent(UUIDPrimaryKeyMixin, CreatedAtMixin, ImmutableRecordMixin, 
     sequence_no: Mapped[int] = mapped_column(Integer, nullable=False)
     event_type: Mapped[str] = mapped_column(String(64), nullable=False)
     source_framework: Mapped[str] = mapped_column(String(32), nullable=False)
+    actor: Mapped[str | None] = mapped_column(String(100), nullable=True)
     payload: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
     observed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 

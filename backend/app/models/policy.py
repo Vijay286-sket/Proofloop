@@ -14,14 +14,17 @@ from app.models.base import (
     TimestampMixin,
     UUIDPrimaryKeyMixin,
 )
+from app.models.project import project_id_column
 
 
 class Policy(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     """Stable logical identity for a business policy (e.g., POL-PO-001)."""
 
     __tablename__ = "policies"
+    __table_args__ = (UniqueConstraint("project_id", "code", name="uq_policies_project_code"),)
 
-    code: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
+    project_id: Mapped[uuid.UUID] = project_id_column()
+    code: Mapped[str] = mapped_column(String(64), nullable=False)
     name: Mapped[str] = mapped_column(String(200), nullable=False)
     domain: Mapped[str] = mapped_column(String(100), nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)

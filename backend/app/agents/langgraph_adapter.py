@@ -2,6 +2,7 @@
 
 from typing import Any
 
+from langgraph.config import get_config
 from langgraph.graph.state import CompiledStateGraph
 
 from app.agents.base import BaseAgentAdapter
@@ -16,6 +17,13 @@ class LangGraphAdapter(BaseAgentAdapter):
 
     adapter_type = "langgraph"
     unsupported_fields = ["hidden_chain_of_thought", "raw_provider_token_logprobs"]
+
+    def current_actor(self) -> str | None:
+        """Each graph node is treated as one agent."""
+        try:
+            return get_config().get("metadata", {}).get("langgraph_node")
+        except RuntimeError:  # called outside a graph
+            return None
 
     def _run_framework(
         self,
@@ -50,6 +58,7 @@ class LangGraphAdapter(BaseAgentAdapter):
                         collector.record(
                             "graph_node_completed",
                             {"node": str(node_name), "update": node_payload},
+                            actor=str(node_name),
                         )
                         if isinstance(node_payload, dict):
                             final_state.update(node_payload)

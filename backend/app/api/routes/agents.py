@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.api.dependencies.auth import require_roles
 from app.core.config import Settings
+from app.core.security import agent_signing_key
 from app.database.session import get_db
 from app.models.agent import Agent, AgentVersion
 from app.models.user import User
@@ -148,3 +149,19 @@ def get_version(
 ) -> AgentVersion:
     """Retrieve an agent version scoped strictly to its parent agent."""
     return get_agent_version(db, agent_id=agent_id, version_id=version_id)
+
+
+@router.get(
+    "/{agent_id}/versions/{version_id}/signing-key",
+    summary="Get the key that proves a request came from ProofLoop",
+)
+def get_signing_key(
+    agent_id: uuid.UUID,
+    version_id: uuid.UUID,
+    db: Annotated[Session, Depends(get_db)],
+    _user: Annotated[User, Depends(require_roles("admin", "engineer"))],
+    settings: Annotated[Settings, Depends(_get_app_settings)],
+) -> dict[str, str]:
+    """Return the key of an HTTP agent version, to check signatures with."""
+    version = get_agent_version(db, agent_id=agent_id, version_id=version_id)
+    return {"key": agent_signing_key(version.id, settings=settings)}

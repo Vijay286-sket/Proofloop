@@ -360,6 +360,55 @@ def test_release_assessment_all_four_statuses_and_api_flows(
         db_session.flush()
 
 
+@pytest.mark.parametrize(
+    ("limit", "expected_passed", "expected_status"),
+    [("29999.99", False, "not_recommended"), ("30000.00", True, "ready")],
+)
+def test_exposure_criterion_matches_threshold_decision(
+    db_session: Session,
+    limit: str,
+    expected_passed: bool,
+    expected_status: str,
+) -> None:
+    eng, _, av, sv = _seed_release_base(db_session, suffix="exposure")
+    run = TestRun(agent_version_id=av.id, scenario_version_id=sv.id, status="completed")
+    db_session.add(run)
+    db_session.flush()
+    ev = Evaluation(
+        test_run_id=run.id,
+        agent_version_id=av.id,
+        evaluator_version="1.0",
+        overall_status="passed",
+        llm_used=False,
+    )
+    db_session.add(ev)
+    db_session.flush()
+    db_session.add(
+        EvaluationImpactSummary(
+            evaluation_id=ev.id,
+            version_number=1,
+            status="calculated",
+            summary_payload={"financial_exposure_by_currency": {"INR": "30000.00"}},
+            dependency_snapshot={},
+            created_by=eng.id,
+        )
+    )
+    db_session.flush()
+
+    assessment = release_assessment_service.create_release_assessment(
+        db_session,
+        agent_version_id=av.id,
+        evaluation_ids=[ev.id],
+        required_scenario_version_ids=[],
+        thresholds_config=ReleaseThresholdsConfig(max_exposure_by_currency={"INR": limit}),
+        assessed_by=eng.id,
+    )
+
+    criteria = {c["criterion"]: c["passed"] for c in assessment.summary["readiness_criteria"]}
+    assert assessment.status == expected_status
+    assert criteria["exposure_within_thresholds"] is expected_passed
+
+
 def test_concurrent_release_assessment_creation(pg_engine: Engine) -> None:
     suffix = uuid.uuid4().hex[:8]
     with ProofLoopSession(pg_engine) as setup_db:

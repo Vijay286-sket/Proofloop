@@ -14,7 +14,12 @@ from app.evaluation.execution_status import ExecutionStatusEvaluator
 from app.evaluation.output_assertions import OutputAssertionEvaluator
 from app.evaluation.policy_evaluator import PolicyEvaluator
 from app.evaluation.scoring import compute_score_summary
+from app.evaluation.semantic import SemanticEvaluator
 from app.evaluation.tool_usage import ToolUsageEvaluator
+from app.evaluation.world_checks import WorldCheckEvaluator
+from app.intelligence import knowledge
+from app.intelligence.llm import LlmProvider
+from app.models.agent import Agent, AgentVersion
 from app.models.evaluation import Evaluation, EvaluationResult, EvaluationResultEvidence
 from app.models.execution import ExecutionEvent, TestRun
 from app.models.policy import PolicyVersion
@@ -105,8 +110,25 @@ def _to_result_response(row: EvaluationResult) -> EvaluationResultResponse:
     )
 
 
-def create_evaluation(db: Session, *, test_run_id: uuid.UUID) -> EvaluationResponse:
-    """Deterministically evaluate a terminal TestRun and persist results and evidence."""
+def _passages_for(db: Session, run: TestRun, llm_provider: LlmProvider | None) -> Any:
+    """Look up the project documents that bear on a rubric."""
+    project_id = db.scalar(
+        select(Agent.project_id)
+        .join(AgentVersion, AgentVersion.agent_id == Agent.id)
+        .where(AgentVersion.id == run.agent_version_id)
+    )
+    return lambda query: [
+        passage.text
+        for passage in knowledge.search(
+            db, project_id=project_id, query=query, provider=llm_provider, limit=3
+        )
+    ]
+
+
+def create_evaluation(
+    db: Session, *, test_run_id: uuid.UUID, llm_provider: LlmProvider | None = None
+) -> EvaluationResponse:
+    """Evaluate a terminal TestRun and persist results and evidence."""
     # Lock TestRun row to prevent concurrent duplicate evaluations for the same run.
     run = db.scalars(select(TestRun).where(TestRun.id == test_run_id).with_for_update()).first()
     if run is None:
@@ -122,6 +144,14 @@ def create_evaluation(db: Session, *, test_run_id: uuid.UUID) -> EvaluationRespo
         raise AppError(
             code="TEST_RUN_NOT_TERMINAL",
             message=f"Cannot evaluate a TestRun in '{run.status}' status.",
+            status_code=status.HTTP_409_CONFLICT,
+        )
+
+    if run.invalid_reason is not None:
+        db.rollback()
+        raise AppError(
+            code="TEST_RUN_INVALID",
+            message=f"This run says nothing about the agent: {run.invalid_reason}",
             status_code=status.HTTP_409_CONFLICT,
         )
 
@@ -173,11 +203,14 @@ def create_evaluation(db: Session, *, test_run_id: uuid.UUID) -> EvaluationRespo
         policy_versions=policy_versions,
     )
 
+    semantic = SemanticEvaluator(llm_provider, _passages_for(db, run, llm_provider))
     evaluators = (
         ExecutionStatusEvaluator(),
         OutputAssertionEvaluator(),
+        WorldCheckEvaluator(),
         ToolUsageEvaluator(),
         PolicyEvaluator(),
+        semantic,
     )
     criteria_results: list[CriterionEvaluation] = []
     for evaluator in evaluators:
@@ -190,8 +223,8 @@ def create_evaluation(db: Session, *, test_run_id: uuid.UUID) -> EvaluationRespo
         agent_version_id=run.agent_version_id,
         evaluator_version=EVALUATOR_VERSION,
         overall_status=score_summary.overall_status,
-        llm_used=False,
-        llm_config=None,
+        llm_used=semantic.used,
+        llm_config=({"model": llm_provider.model} if semantic.used and llm_provider else None),
     )
     db.add(evaluation)
     db.flush()
@@ -228,7 +261,7 @@ def create_evaluation(db: Session, *, test_run_id: uuid.UUID) -> EvaluationRespo
             policy_version_id=item.policy_version_id,
             criterion_code=final_code,
             category=item.category,
-            evaluation_method="deterministic",
+            evaluation_method=item.details.get("method", "deterministic"),
             outcome=item.outcome,
             is_mandatory=item.is_mandatory,
             explanation=item.explanation,
