@@ -7,8 +7,10 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.agents import outbound
 from app.agents.base import EntrypointValidationError, validate_entrypoint_format
 from app.agents.redaction import redact_sensitive_data
+from app.agents.registry import LOCAL_ADAPTER_TYPES
 from app.core.config import Settings
 from app.core.exceptions import AppError
 from app.models.agent import Agent, AgentVersion
@@ -86,19 +88,7 @@ def create_agent_version(
 ) -> AgentVersion:
     """Register an immutable agent version with validated entrypoint and redacted config."""
     get_agent_by_id(db, agent_id=agent_id)
-    require_local_code(db)
-
-    try:
-        validate_entrypoint_format(
-            payload.entrypoint,
-            allowed_prefixes=settings.allowed_agent_entrypoint_prefixes,
-        )
-    except EntrypointValidationError as exc:
-        raise AppError(
-            code="INVALID_ENTRYPOINT",
-            message=str(exc),
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-        ) from exc
+    _check_entrypoint(db, payload=payload, settings=settings)
 
     sanitized_config = redact_sensitive_data(payload.config_snapshot)
     if not isinstance(sanitized_config, dict):
@@ -129,6 +119,29 @@ def create_agent_version(
         ) from exc
     db.refresh(version)
     return version
+
+
+def _check_entrypoint(
+    db: Session, *, payload: AgentVersionCreateRequest, settings: Settings
+) -> None:
+    """Refuse local code from untrusted projects, and addresses that are not safe to call."""
+    try:
+        if payload.adapter_type in LOCAL_ADAPTER_TYPES:
+            require_local_code(db)
+            validate_entrypoint_format(
+                payload.entrypoint,
+                allowed_prefixes=settings.allowed_agent_entrypoint_prefixes,
+            )
+        elif payload.adapter_type == "http":
+            outbound.check_url(
+                payload.entrypoint, allowed_hosts=settings.allowed_remote_agent_hosts
+            )
+    except (EntrypointValidationError, outbound.UnsafeAddressError) as exc:
+        raise AppError(
+            code="INVALID_ENTRYPOINT",
+            message=str(exc),
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+        ) from exc
 
 
 def list_agent_versions(db: Session, *, agent_id: uuid.UUID) -> list[AgentVersion]:

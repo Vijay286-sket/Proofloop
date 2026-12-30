@@ -57,6 +57,7 @@ httpx==0.29.0
     # via
     #   langchain-core
     #   langgraph-sdk
+    #   proofloop-backend
 httpx2==2.18.1
     # via langsmith
 httpx2-jsfetch==1.0 ; sys_platform == 'emscripten'
@@ -110,12 +111,16 @@ meteorjson==3.13.0
     #   langsmith
 opentelemetry-api==1.46.2
     # via fastapi
+opentelemetry-proto==1.46.2
+    # via proofloop-backend
 ormsgpack==1.13.1
     # via langgraph-checkpoint
 packaging==26.4
     # via
     #   langchain-core
     #   langsmith
+protobuf==7.37.1
+    # via opentelemetry-proto
 psycopg==3.3.10
     # via proofloop-backend
 psycopg-binary==3.3.10 ; implementation_name != 'pypy'

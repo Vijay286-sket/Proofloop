@@ -58,8 +58,19 @@ SCOPED_MODELS: dict[type[Any], Callable[[uuid.UUID], ColumnElement[bool]]] = {
     m.Project: lambda p: m.Project.id == p,
     **{
         model: (lambda p, model=model: model.project_id == p)
-        for model in (m.ProjectMember, m.ApiKey, m.Agent, m.Scenario, m.Environment, m.Policy)
+        for model in (
+            m.ProjectMember,
+            m.ApiKey,
+            m.Agent,
+            m.Scenario,
+            m.Environment,
+            m.Policy,
+            m.KnowledgeDocument,
+            m.AiReport,
+            m.OtlpSpan,
+        )
     },
+    m.KnowledgeChunk: lambda p: m.KnowledgeChunk.document_id.in_(_ids(m.KnowledgeDocument, p)),
     m.AgentVersion: lambda p: m.AgentVersion.agent_id.in_(_ids(m.Agent, p)),
     m.ScenarioVersion: lambda p: m.ScenarioVersion.scenario_id.in_(_ids(m.Scenario, p)),
     m.EnvironmentVersion: lambda p: m.EnvironmentVersion.environment_id.in_(_ids(m.Environment, p)),
@@ -75,6 +86,7 @@ SCOPED_MODELS: dict[type[Any], Callable[[uuid.UUID], ColumnElement[bool]]] = {
             m.Evaluation,
             m.ReleaseAssessment,
             m.ReleaseAssessmentEvaluation,
+            m.ReleaseDecision,
         )
     },
     **{

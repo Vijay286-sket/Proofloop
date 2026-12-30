@@ -96,7 +96,7 @@ class ScenarioVersion(UUIDPrimaryKeyMixin, CreatedAtMixin, ImmutableRecordMixin,
         nullable=False,
         default=dict,
     )
-    # None means the built-in invoice tools.
+    # None only in versions made before environments were required. They cannot run.
     environment_version_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey(

@@ -8,13 +8,14 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_serializer, field_validator
 
-AdapterType = Literal["custom_python", "langgraph"]
+AdapterType = Literal["custom_python", "langgraph", "http", "sdk", "trace"]
 EventType = Literal[
     "agent_started",
     "agent_input_received",
     "tool_selected",
     "tool_result",
     "graph_node_completed",
+    "model_response",
     "agent_output",
     "execution_error",
     "agent_completed",
@@ -45,6 +46,10 @@ class AgentExecutionContext(BaseModel):
     # Reads the state of the world, so each tool result can say what changed.
     snapshot: Callable[[], dict[str, Any]] | None = Field(default=None, exclude=True)
     config_snapshot: dict[str, Any] = Field(default_factory=dict)
+    run_id: uuid.UUID | None = None
+    # Given to agents that run elsewhere, which cannot read the Python tools.
+    tool_definitions: list[dict[str, Any]] = Field(default_factory=list)
+    signing_key: str = Field(default="", repr=False, exclude=True)
 
 
 def freeze_payload_value(value: Any) -> Any:

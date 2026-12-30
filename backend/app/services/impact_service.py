@@ -20,12 +20,7 @@ from app.models.business_impact import (
 from app.models.evaluation import Evaluation, EvaluationResult
 from app.models.execution import TestRun
 from app.models.policy import PolicyVersion
-from app.models.scenario import ScenarioVersion, ScenarioVersionPolicy
-
-
-def _is_invoice_scenario(db: Session, test_run: TestRun) -> bool:
-    scenario_version = db.get(ScenarioVersion, test_run.scenario_version_id)
-    return scenario_version is None or scenario_version.environment_version_id is None
+from app.models.scenario import ScenarioVersionPolicy
 
 
 def _mark_summary_heads_stale(
@@ -211,7 +206,6 @@ def calculate_impacts_for_evaluation(
         resolution=resolution,
         policy_versions=policy_versions,
         evaluation_results=eval_results,
-        is_invoice_scenario=_is_invoice_scenario(db, test_run),
     )
 
     default_eval_result_id = eval_results[0].id if eval_results else None
@@ -378,7 +372,6 @@ def recalculate_impact(
             resolution=resolution,
             policy_versions=policy_versions,
             evaluation_results=eval_results,
-            is_invoice_scenario=_is_invoice_scenario(db, test_run),
         )
         tx_key = latest.transaction_key
         calc = next(

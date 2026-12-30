@@ -13,11 +13,9 @@ from app.execution import environments
 from app.execution.environments import (
     EnvironmentLoadError,
     EnvironmentWorld,
-    InvoiceWorld,
     ToolDefinition,
 )
 from app.models.environment import Environment, EnvironmentVersion
-from app.models.scenario import ScenarioVersion
 from app.schemas.environment import EnvironmentCreateRequest
 from app.services.project_service import require_local_code
 
@@ -137,16 +135,3 @@ def open_registered_world(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
         ) from exc
     return world
-
-
-def open_world(
-    scenario_version: ScenarioVersion, *, settings: Settings
-) -> EnvironmentWorld | InvoiceWorld:
-    """Start a fresh world for one run."""
-    if scenario_version.environment_version is None:
-        return InvoiceWorld(scenario_version.mock_state_seed)
-    return open_registered_world(
-        scenario_version.environment_version,
-        seed=scenario_version.mock_state_seed,
-        settings=settings,
-    )

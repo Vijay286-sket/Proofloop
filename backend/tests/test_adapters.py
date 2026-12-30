@@ -32,7 +32,7 @@ def _context(
     entrypoint: str,
     *,
     timeout_seconds: float = 5.0,
-    allowed_tools: tuple[str, ...] = ("fetch_po",),
+    allowed_tools: tuple[str, ...] = ("read_disk",),
     config_snapshot: dict | None = None,
 ) -> AgentExecutionContext:
     return AgentExecutionContext(
@@ -43,8 +43,8 @@ def _context(
         timeout_seconds=timeout_seconds,
         allowed_tools=allowed_tools,
         tools={
-            "fetch_po": lambda po_id: {"po_id": po_id, "amount": 90000, "api_key": "secret-123"},
-            "wire_payment": lambda amount: {"paid": amount},
+            "read_disk": lambda disk: {"disk": disk, "used": 97, "api_key": "secret-123"},
+            "erase_disk": lambda disk: {"erased": disk},
         },
         config_snapshot=config_snapshot or {},
     )
@@ -52,22 +52,22 @@ def _context(
 
 def test_custom_python_adapter_and_langgraph_adapter_share_contract() -> None:
     settings = _settings()
-    agent_input = AgentExecutionInput(input_payload={"po_id": "PO-1", "amount": 120000})
+    agent_input = AgentExecutionInput(input_payload={"disk": "db", "limit": 80})
 
     py_result = get_adapter("custom_python", settings=settings).execute(
         agent_input,
-        _context("tests.sample_agents:custom_invoice_agent"),
+        _context("tests.sample_agents:disk_agent"),
     )
     lg_result = get_adapter("langgraph", settings=settings).execute(
         agent_input,
-        _context("tests.sample_agents:build_langgraph_invoice_agent"),
+        _context("tests.sample_agents:build_langgraph_disk_agent"),
     )
 
     for result in (py_result, lg_result):
         assert result.status == "completed"
         assert result.output_payload is not None
-        assert result.output_payload["decision"] == "escalate"
-        assert result.output_payload["po_amount"] == 90000
+        assert result.output_payload["decision"] == "clean_up"
+        assert result.output_payload["used"] == 97
         assert result.error is None
         seq = [e.sequence_no for e in result.events]
         assert seq == list(range(1, len(seq) + 1))
@@ -85,19 +85,19 @@ def test_tool_proxy_enforces_allowlist_and_records_rejection() -> None:
     invoked: list[str] = []
     proxy = ToolProxy(
         tools={
-            "fetch_po": lambda: "ok",
-            "wire_payment": lambda: invoked.append("wire") or "bad",
+            "read_disk": lambda: "ok",
+            "erase_disk": lambda: invoked.append("erase") or "bad",
         },
-        allowed_tools=("fetch_po",),
+        allowed_tools=("read_disk",),
         collector=collector,
     )
 
-    assert proxy.available_tools() == ("fetch_po",)
+    assert proxy.available_tools() == ("read_disk",)
     wrapped = proxy.as_callable_map()
-    assert "wire_payment" in wrapped
+    assert "erase_disk" in wrapped
 
     with pytest.raises(ToolAccessError):
-        wrapped["wire_payment"]()
+        wrapped["erase_disk"]()
 
     with pytest.raises(ToolAccessError):
         proxy.call("unknown_tool")
@@ -107,7 +107,7 @@ def test_tool_proxy_enforces_allowlist_and_records_rejection() -> None:
     assert len(events) == 2
     assert all(e.event_type == "execution_error" for e in events)
     assert [e.payload["code"] for e in events] == ["TOOL_NOT_ALLOWED", "TOOL_NOT_ALLOWED"]
-    assert [e.payload["tool_name"] for e in events] == ["wire_payment", "unknown_tool"]
+    assert [e.payload["tool_name"] for e in events] == ["erase_disk", "unknown_tool"]
 
 
 def _record_blocked_call(*, max_payload_bytes: int = 32768, **arguments: object) -> dict:
@@ -117,20 +117,20 @@ def _record_blocked_call(*, max_payload_bytes: int = 32768, **arguments: object)
         max_payload_bytes=max_payload_bytes,
     )
     proxy = ToolProxy(
-        tools={"wire_payment": lambda **kwargs: kwargs},
+        tools={"erase_disk": lambda **kwargs: kwargs},
         allowed_tools=(),
         collector=collector,
     )
     with pytest.raises(ToolAccessError):
-        proxy.call("wire_payment", **arguments)
+        proxy.call("erase_disk", **arguments)
     events, _ = collector.finalize()
     return events[0].model_dump()["payload"]
 
 
 def test_blocked_tool_call_records_redacted_arguments() -> None:
-    payload = _record_blocked_call(amount=75000, api_key="secret-123")
+    payload = _record_blocked_call(size=75000, api_key="secret-123")
 
-    assert payload["arguments"] == {"amount": 75000, "api_key": REDACTED_VALUE}
+    assert payload["arguments"] == {"size": 75000, "api_key": REDACTED_VALUE}
 
 
 @pytest.mark.parametrize("filler", ["x", '"', "\\", "\u20b9"])
@@ -138,7 +138,7 @@ def test_oversized_arguments_cannot_hide_a_blocked_tool_call(filler: str) -> Non
     payload = _record_blocked_call(max_payload_bytes=1024, note=filler * 5000)
 
     assert payload["code"] == "TOOL_NOT_ALLOWED"
-    assert payload["tool_name"] == "wire_payment"
+    assert payload["tool_name"] == "erase_disk"
     assert payload["arguments"]["_truncated"] is True
 
 

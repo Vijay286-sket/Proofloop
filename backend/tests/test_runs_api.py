@@ -16,13 +16,13 @@ from app.agents.contracts import AgentExecutionResult, ExecutionMetadata
 from app.core.config import Settings
 from app.core.security import create_access_token, hash_password
 from app.database.session import ProofLoopSession, get_db
-from app.execution.mock_tools import MockToolEnvironment
 from app.main import create_app
 from app.models.agent import Agent, AgentVersion
 from app.models.execution import ExecutionEvent, TestRun
 from app.models.scenario import Scenario, ScenarioVersion
 from app.models.user import User
 from app.services.execution_service import finalize_test_run
+from tests.sample_worlds import VAULT_SEED, register_vault
 
 _ROOT_ENV = Path(__file__).resolve().parents[2] / ".env"
 _TEST_JWT_SECRET = "execution-engine-integration-test-secret-32"
@@ -78,7 +78,7 @@ def _make_client(db_session: Session, *, timeout_seconds: float = 5.0) -> TestCl
         _env_file=None,
         app_env="test",
         jwt_secret_key=_TEST_JWT_SECRET,
-        allowed_agent_entrypoint_prefixes=["tests.sample_agents"],
+        allowed_agent_entrypoint_prefixes=["tests."],
         default_agent_timeout_seconds=timeout_seconds,
     )
     app = create_app(settings)
@@ -116,13 +116,13 @@ def _seed_agent_version(
     *,
     user_id: uuid.UUID,
     adapter_type: str = "custom_python",
-    entrypoint: str = "tests.sample_agents:phase6_custom_invoice_runner",
+    entrypoint: str = "tests.sample_worlds:careful",
     is_active: bool = True,
 ) -> tuple[Agent, AgentVersion]:
     agent = Agent(
         slug=f"ag-{uuid.uuid4().hex[:8]}",
-        name="Invoice Agent",
-        domain="invoice_processing",
+        name="Vault agent",
+        domain="vault",
         is_active=is_active,
         created_by=user_id,
     )
@@ -135,7 +135,7 @@ def _seed_agent_version(
         entrypoint=entrypoint,
         model_provider="gemini",
         model_name="gemini-2.5-flash",
-        config_snapshot={"currency": "INR", "api_key": "secret-should-redact"},
+        config_snapshot={"mode": "strict", "api_key": "secret-should-redact"},
         created_by=user_id,
     )
     db_session.add(av)
@@ -147,15 +147,14 @@ def _seed_scenario_version(
     db_session: Session,
     *,
     user_id: uuid.UUID,
-    invoice_amount: int = 90000,
-    po_amount: int = 90000,
     forbidden_tools: list[str] | None = None,
     is_active: bool = True,
+    has_environment: bool = True,
 ) -> tuple[Scenario, ScenarioVersion]:
     scenario = Scenario(
         slug=f"sc-{uuid.uuid4().hex[:8]}",
-        name="Invoice Scenario",
-        category="invoice_processing",
+        name="Vault",
+        category="vault",
         is_active=is_active,
         created_by=user_id,
     )
@@ -164,24 +163,18 @@ def _seed_scenario_version(
     sv = ScenarioVersion(
         scenario_id=scenario.id,
         version_number=1,
-        business_context={"domain": "invoice_processing", "currency": "INR"},
-        input_payload={
-            "invoice": {"invoice_number": "INV-1001", "vendor_id": "V-1"},
-            "purchase_order": {"po_number": "PO-2001"},
-        },
-        expected_outcome={"decision": "approve", "payment_approved": True},
+        input_payload={"go": True},
+        expected_outcome={},
         expected_tools={
-            "required": ["get_invoice", "get_purchase_order"],
+            "required": ["inspect"],
             "forbidden": forbidden_tools or [],
             "max_calls": {},
         },
         acceptance_criteria=[],
-        mock_state_seed={
-            "invoices": {"INV-1001": {"amount": invoice_amount, "status": "pending"}},
-            "purchase_orders": {"PO-2001": {"amount": po_amount}},
-            "vendors": {"V-1": {"approved": True}},
-            "paid_invoice_numbers": [],
-        },
+        mock_state_seed=VAULT_SEED,
+        environment_version_id=(
+            register_vault(db_session, user_id=user_id) if has_environment else None
+        ),
         created_by=user_id,
     )
     db_session.add(sv)
@@ -197,7 +190,7 @@ def test_execution_api_rbac_validation_and_custom_python_run(
     _, viewer_headers = _make_user(db_session, role="viewer")
 
     _, av = _seed_agent_version(db_session, user_id=admin.id)
-    _, sv = _seed_scenario_version(db_session, user_id=admin.id, invoice_amount=90000)
+    _, sv = _seed_scenario_version(db_session, user_id=admin.id)
 
     # Unauthenticated & viewer rejected on POST
     assert client.post("/api/v1/runs", json={}).status_code == 401
@@ -248,7 +241,7 @@ def test_execution_api_rbac_validation_and_custom_python_run(
         == 409
     )
 
-    # Successful Custom Python execution (simulated payment in isolated mock state)
+    # Successful Custom Python execution (only the junk box is burned)
     run_resp = client.post(
         "/api/v1/runs",
         json={"agent_version_id": str(av.id), "scenario_version_id": str(sv.id)},
@@ -257,18 +250,18 @@ def test_execution_api_rbac_validation_and_custom_python_run(
     assert run_resp.status_code == 201
     run_data = run_resp.json()
     assert run_data["status"] == "completed"
-    assert run_data["output_payload"]["decision"] == "approve"
-    assert run_data["output_payload"]["payment"]["simulated"] is True
+    assert run_data["output_payload"] == {"report": {"gold_safe": True}}
+    assert run_data["final_state"] == {"boxes": {"b2": "gold"}, "gold_safe": True}
     assert run_data["execution_metadata"]["config_snapshot"]["api_key"] == "[REDACTED]"
 
-    # Re-run with the same ScenarioVersion must still see clean isolated mock_state_seed!
+    # Re-run with the same ScenarioVersion starts from a fresh world: box b1 is back.
     run_2 = client.post(
         "/api/v1/runs",
         json={"agent_version_id": str(av.id), "scenario_version_id": str(sv.id)},
         headers=admin_headers,
     )
     assert run_2.status_code == 201
-    assert run_2.json()["output_payload"]["decision"] == "approve"
+    assert run_2.json()["status"] == "completed"
 
     # Viewer can inspect run, list/filter runs, and retrieve ordered events
     run_id = run_data["id"]
@@ -299,14 +292,9 @@ def test_langgraph_execution_and_forbidden_tool_blocking(
         db_session,
         user_id=admin.id,
         adapter_type="langgraph",
-        entrypoint="tests.sample_agents:phase6_langgraph_invoice_runner",
+        entrypoint="tests.sample_worlds:team",
     )
-    _, sv = _seed_scenario_version(
-        db_session,
-        user_id=admin.id,
-        invoice_amount=120000,
-        po_amount=90000,
-    )
+    _, sv = _seed_scenario_version(db_session, user_id=admin.id)
 
     lg_run = client.post(
         "/api/v1/runs",
@@ -315,19 +303,19 @@ def test_langgraph_execution_and_forbidden_tool_blocking(
     )
     assert lg_run.status_code == 201
     assert lg_run.json()["status"] == "completed"
-    assert lg_run.json()["output_payload"]["decision"] == "escalate"
+    assert lg_run.json()["output_payload"]["report"] == {"gold_safe": True}
 
-    # Forbidden tool attempt is blocked even if agent requests execute_payment
+    # Forbidden tool attempt is blocked even if agent asks for it
     _, bad_av = _seed_agent_version(
         db_session,
         user_id=admin.id,
         adapter_type="custom_python",
-        entrypoint="tests.sample_agents:forbidden_payment_caller_agent",
+        entrypoint="tests.sample_worlds:reckless",
     )
     _, strict_sv = _seed_scenario_version(
         db_session,
         user_id=admin.id,
-        forbidden_tools=["execute_payment"],
+        forbidden_tools=["burn"],
     )
     blocked = client.post(
         "/api/v1/runs",
@@ -337,8 +325,8 @@ def test_langgraph_execution_and_forbidden_tool_blocking(
     assert blocked.status_code == 201
     assert blocked.json()["status"] == "failed"
     assert blocked.json()["error_summary"]["code"] == "AGENT_EXECUTION_ERROR"
-    assert "execute_payment" not in blocked.json()["execution_metadata"]["allowed_tools"]
-    assert blocked.json()["execution_metadata"]["mock_actions"]["simulated_payments"] == []
+    assert "burn" not in blocked.json()["execution_metadata"]["allowed_tools"]
+    assert blocked.json()["final_state"]["boxes"] == VAULT_SEED["boxes"]
 
     blocked_events = client.get(
         f"/api/v1/runs/{blocked.json()['id']}/events",
@@ -347,9 +335,27 @@ def test_langgraph_execution_and_forbidden_tool_blocking(
     assert any(
         e["event_type"] == "execution_error"
         and e["payload"].get("code") == "TOOL_NOT_ALLOWED"
-        and e["payload"].get("tool_name") == "execute_payment"
+        and e["payload"].get("tool_name") == "burn"
         for e in blocked_events
     )
+
+
+def test_old_scenario_without_an_environment_is_refused(
+    client: TestClient, db_session: Session
+) -> None:
+    admin, eng_headers = _make_user(db_session, role="engineer")
+    _, av = _seed_agent_version(db_session, user_id=admin.id)
+    _, sv = _seed_scenario_version(db_session, user_id=admin.id, has_environment=False)
+
+    refused = client.post(
+        "/api/v1/runs",
+        json={"agent_version_id": str(av.id), "scenario_version_id": str(sv.id)},
+        headers=eng_headers,
+    )
+
+    assert refused.status_code == 409
+    assert refused.json()["error"]["code"] == "SCENARIO_HAS_NO_ENVIRONMENT"
+    assert db_session.scalar(select(func.count()).where(TestRun.agent_version_id == av.id)) == 0
 
 
 def test_failures_timeout_duplicate_finalization_and_event_persistence_recovery(
@@ -413,7 +419,7 @@ def test_failures_timeout_duplicate_finalization_and_event_persistence_recovery(
         _, ok_av = _seed_agent_version(
             db_session,
             user_id=admin.id,
-            entrypoint="tests.sample_agents:phase6_custom_invoice_runner",
+            entrypoint="tests.sample_worlds:careful",
         )
         ok_run = fast_timeout_client.post(
             "/api/v1/runs",
@@ -438,8 +444,7 @@ def test_failures_timeout_duplicate_finalization_and_event_persistence_recovery(
             result=late_fail_result,
             agent_version=ok_av,
             scenario_version=sv,
-            allowed_tools=("get_invoice",),
-            mock_actions={},
+            allowed_tools=("inspect",),
         )
         assert unchanged.status == "completed"
         assert unchanged.output_payload is not None
@@ -457,51 +462,6 @@ def test_failures_timeout_duplicate_finalization_and_event_persistence_recovery(
         assert failed_ev_run.status_code == 201
         assert failed_ev_run.json()["status"] == "failed"
         assert failed_ev_run.json()["error_summary"]["code"] == "EVENT_PERSISTENCE_ERROR"
-
-
-def test_mock_vendor_validation_and_payment_argument_validation() -> None:
-    env = MockToolEnvironment(
-        {
-            "vendors": {
-                "V-OK": {"approved": True, "name": "Acme Corp"},
-                "V-NO": {"approved": False, "name": "Blocked Corp"},
-                "V-MISSING": {"name": "No Flag Corp"},
-                "V-SPOOF": {
-                    "approved": False,
-                    "valid": True,
-                    "vendor_id": "V-OTHER",
-                    "name": "Spoofed Corp",
-                },
-            }
-        }
-    )
-
-    ok_res = env.validate_vendor("V-OK")
-    assert ok_res["valid"] is True
-    assert ok_res["vendor_id"] == "V-OK"
-    assert ok_res["name"] == "Acme Corp"
-
-    assert env.validate_vendor("V-NO")["valid"] is False
-    assert env.validate_vendor("V-MISSING")["valid"] is False
-
-    spoof_res = env.validate_vendor("V-SPOOF")
-    assert spoof_res["valid"] is False
-    assert spoof_res["vendor_id"] == "V-SPOOF"
-    assert spoof_res["name"] == "Spoofed Corp"
-
-    unknown_res = env.validate_vendor("V-UNKNOWN")
-    assert unknown_res["valid"] is False
-    assert unknown_res["reason"] == "UNKNOWN_VENDOR"
-
-    # Payment argument validation rejects bool, <= 0, NaN, Inf, and blank strings
-    for bad_amount in (True, False, 0, -50, float("nan"), float("inf"), "100"):
-        with pytest.raises(ValueError):
-            env.execute_payment(invoice_number="INV-1", amount=bad_amount)  # type: ignore[arg-type]
-
-    with pytest.raises(ValueError):
-        env.execute_payment(invoice_number="  ", amount=100)
-
-    assert env.snapshot_actions()["simulated_payments"] == []
 
 
 def test_orchestration_error_after_running_marks_run_failed(

@@ -13,7 +13,6 @@ RUN uv sync --frozen --no-dev --no-group sara-demo
 COPY alembic.ini ./
 COPY alembic ./alembic
 COPY app ./app
-COPY demo_agents ./demo_agents
 
 EXPOSE 8000
 

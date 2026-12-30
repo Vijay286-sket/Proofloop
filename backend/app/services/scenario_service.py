@@ -221,12 +221,11 @@ def create_scenario_version(
             status_code=status.HTTP_409_CONFLICT,
         )
 
-    if payload.environment_version_id is not None:
-        try:
-            _check_fits_environment(db, payload=payload, settings=settings)
-        except AppError:
-            db.rollback()
-            raise
+    try:
+        _check_fits_environment(db, payload=payload, settings=settings)
+    except AppError:
+        db.rollback()
+        raise
 
     # Validate all requested policy versions exist before inserting.
     policy_versions_by_id: dict[uuid.UUID, PolicyVersion] = {}

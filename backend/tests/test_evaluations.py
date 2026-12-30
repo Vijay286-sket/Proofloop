@@ -323,7 +323,7 @@ def test_full_evaluation_pipeline_policies_tools_evidence_and_rbac(
         agent_id=agent.id,
         version_label="v1",
         adapter_type="custom_python",
-        entrypoint="tests.sample_agents:custom_invoice_agent",
+        entrypoint="tests.sample_agents:disk_agent",
         created_by=admin.id,
     )
     pv_mand = PolicyVersion(
@@ -561,7 +561,7 @@ def test_concurrent_duplicate_evaluation_is_blocked(pg_engine: Engine) -> None:
             agent_id=ag.id,
             version_label="v1",
             adapter_type="custom_python",
-            entrypoint="tests.sample_agents:custom_invoice_agent",
+            entrypoint="tests.sample_agents:disk_agent",
             created_by=user.id,
         )
         sv = ScenarioVersion(
@@ -657,7 +657,7 @@ def test_criterion_code_length_and_collision_safety_persisted(
         agent_id=ag.id,
         version_label="v1",
         adapter_type="custom_python",
-        entrypoint="tests.sample_agents:custom_invoice_agent",
+        entrypoint="tests.sample_agents:disk_agent",
         created_by=admin.id,
     )
     pv = PolicyVersion(
@@ -740,7 +740,7 @@ def test_failed_and_timed_out_runs_with_partial_output_mark_output_criteria_unev
         agent_id=ag.id,
         version_label="v1",
         adapter_type="custom_python",
-        entrypoint="tests.sample_agents:custom_invoice_agent",
+        entrypoint="tests.sample_agents:disk_agent",
         created_by=admin.id,
     )
     pv = PolicyVersion(
@@ -840,7 +840,7 @@ def test_case_different_tools_and_cross_evaluator_collisions_persisted(
         agent_id=ag.id,
         version_label="v1",
         adapter_type="custom_python",
-        entrypoint="tests.sample_agents:custom_invoice_agent",
+        entrypoint="tests.sample_agents:disk_agent",
         created_by=admin.id,
     )
     sv = ScenarioVersion(
@@ -930,7 +930,7 @@ def test_disambiguation_loop_handles_occupied_first_suffix(
         agent_id=ag.id,
         version_label="v1",
         adapter_type="custom_python",
-        entrypoint="tests.sample_agents:custom_invoice_agent",
+        entrypoint="tests.sample_agents:disk_agent",
         created_by=admin.id,
     )
 

@@ -13,9 +13,10 @@ from app.core.exceptions import AppError
 from app.core.security import decode_access_token
 from app.database.project_scope import use_project
 from app.database.session import get_db
+from app.models.project import ApiKey
 from app.models.user import User
 from app.schemas.auth import UserRole
-from app.services.project_service import enter_project
+from app.services.project_service import enter_project, enter_with_api_key
 
 bearer_scheme = HTTPBearer(
     auto_error=False,
@@ -110,3 +111,19 @@ def require_roles(*allowed_roles: UserRole) -> Callable[..., User]:
         return current_user
 
     return _role_checker
+
+
+def require_api_key(
+    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer_scheme)],
+    db: Annotated[Session, Depends(get_db)],
+) -> ApiKey:
+    """Accept a project API key and limit the request to its project."""
+    use_project(db, None)
+    if credentials is None or not credentials.credentials.strip():
+        raise AppError(
+            code="NOT_AUTHENTICATED",
+            message="Send a project API key as a Bearer token.",
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    return enter_with_api_key(db, key=credentials.credentials.strip())

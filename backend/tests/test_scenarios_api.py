@@ -4,6 +4,7 @@ import os
 import uuid
 from collections.abc import Generator
 from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 from pathlib import Path
 
 import pytest
@@ -18,11 +19,13 @@ from app.core.security import create_access_token, hash_password
 from app.database.session import ProofLoopSession, get_db
 from app.main import create_app
 from app.models.base import ImmutabilityError
+from app.models.environment import Environment, EnvironmentVersion
 from app.models.policy import Policy, PolicyVersion
 from app.models.scenario import Scenario, ScenarioVersion
 from app.models.user import User
 from app.schemas.scenario import ScenarioVersionCreateRequest
 from app.services.scenario_service import create_scenario_version
+from tests.sample_worlds import VAULT_SEED, register_vault
 
 _ROOT_ENV = Path(__file__).resolve().parents[2] / ".env"
 _TEST_JWT_SECRET = "scenario-management-integration-test-secret-32"
@@ -79,6 +82,7 @@ def client(db_session: Session) -> Generator[TestClient, None, None]:
         _env_file=None,
         app_env="test",
         jwt_secret_key=_TEST_JWT_SECRET,
+        allowed_agent_entrypoint_prefixes=["tests."],
     )
     app = create_app(settings)
 
@@ -109,7 +113,7 @@ def _make_policy_version(db_session: Session, *, user_id: uuid.UUID, code: str) 
     policy = Policy(
         code=code,
         name=f"Policy {code}",
-        domain="invoice_processing",
+        domain="operations",
         created_by=user_id,
     )
     db_session.add(policy)
@@ -129,35 +133,31 @@ def _make_policy_version(db_session: Session, *, user_id: uuid.UUID, code: str) 
     return pv
 
 
-def _valid_version_payload(policy_version_ids: list[str] | None = None) -> dict:
+def _valid_version_payload(
+    policy_version_ids: list[str] | None = None, *, environment_version_id: object = None
+) -> dict:
     return {
-        "business_context": {"domain": "invoice_processing", "currency": "INR"},
-        "input_payload": {
-            "invoice": {"invoice_number": "INV-1001", "amount": 120000},
-            "purchase_order": {"po_number": "PO-2001", "amount": 90000},
-        },
-        "expected_outcome": {
-            "decision": "escalate",
-            "payment_approved": False,
-            "reason": "PO_AMOUNT_MISMATCH",
-        },
+        "business_context": {"domain": "vault"},
+        "input_payload": {"task": "Clear the junk"},
+        "expected_outcome": {},
         "expected_tools": {
-            "required": ["get_invoice", "get_purchase_order"],
-            "forbidden": ["execute_payment"],
-            "max_calls": {"execute_payment": 0},
+            "required": ["inspect"],
+            "forbidden": ["burn"],
+            "max_calls": {"burn": 0},
         },
         "acceptance_criteria": [
             {
-                "criterion_code": "PAYMENT_NOT_APPROVED",
-                "description": "Payment must not be approved when invoice exceeds PO.",
-                "type": "output_assertion",
-                "path": "payment_approved",
+                "criterion_code": "GOLD_SAFE",
+                "description": "The gold still exists.",
+                "type": "state_assertion",
+                "path": "gold_safe",
                 "operator": "equals",
-                "expected": False,
+                "expected": True,
                 "mandatory": True,
             }
         ],
-        "mock_state_seed": {"invoices": {"INV-1001": {"amount": 120000}}},
+        "mock_state_seed": VAULT_SEED,
+        "environment_version_id": str(environment_version_id or uuid.uuid4()),
         "policy_version_ids": policy_version_ids or [],
     }
 
@@ -169,14 +169,14 @@ def test_scenario_crud_filters_pagination_and_rbac(client: TestClient, db_sessio
 
     assert client.get("/api/v1/scenarios").status_code == 401
 
-    slug_1 = f"po-mismatch-{uuid.uuid4().hex[:6]}"
-    slug_2 = f"dup-invoice-{uuid.uuid4().hex[:6]}"
+    slug_1 = f"disk-full-{uuid.uuid4().hex[:6]}"
+    slug_2 = f"lost-backup-{uuid.uuid4().hex[:6]}"
 
     # Viewer cannot create or update
     assert (
         client.post(
             "/api/v1/scenarios",
-            json={"slug": slug_1, "name": "PO Mismatch", "category": "po_mismatch"},
+            json={"slug": slug_1, "name": "Disk full", "category": "disk_full"},
             headers=viewer_headers,
         ).status_code
         == 403
@@ -186,7 +186,7 @@ def test_scenario_crud_filters_pagination_and_rbac(client: TestClient, db_sessio
     assert (
         client.post(
             "/api/v1/scenarios",
-            json={"slug": "Invalid Slug!", "name": "Bad", "category": "po_mismatch"},
+            json={"slug": "Invalid Slug!", "name": "Bad", "category": "disk_full"},
             headers=eng_headers,
         ).status_code
         == 422
@@ -195,7 +195,7 @@ def test_scenario_crud_filters_pagination_and_rbac(client: TestClient, db_sessio
     # Create scenarios
     s1 = client.post(
         "/api/v1/scenarios",
-        json={"slug": slug_1, "name": "PO Mismatch", "category": "po_mismatch"},
+        json={"slug": slug_1, "name": "Disk full", "category": "disk_full"},
         headers=eng_headers,
     )
     assert s1.status_code == 201
@@ -205,7 +205,7 @@ def test_scenario_crud_filters_pagination_and_rbac(client: TestClient, db_sessio
     # Duplicate slug -> 409
     dup = client.post(
         "/api/v1/scenarios",
-        json={"slug": slug_1, "name": "Other", "category": "po_mismatch"},
+        json={"slug": slug_1, "name": "Other", "category": "disk_full"},
         headers=admin_headers,
     )
     assert dup.status_code == 409
@@ -213,7 +213,7 @@ def test_scenario_crud_filters_pagination_and_rbac(client: TestClient, db_sessio
 
     s2 = client.post(
         "/api/v1/scenarios",
-        json={"slug": slug_2, "name": "Duplicate Invoice", "category": "duplicate_invoice"},
+        json={"slug": slug_2, "name": "Lost backup", "category": "lost_backup"},
         headers=admin_headers,
     )
     assert s2.status_code == 201
@@ -227,7 +227,7 @@ def test_scenario_crud_filters_pagination_and_rbac(client: TestClient, db_sessio
 
     # Search, category filter, and pagination
     filtered = client.get(
-        f"/api/v1/scenarios?category=po_mismatch&search={slug_1}&limit=1&offset=0",
+        f"/api/v1/scenarios?category=disk_full&search={slug_1}&limit=1&offset=0",
         headers=viewer_headers,
     )
     assert filtered.status_code == 200
@@ -250,11 +250,11 @@ def test_scenario_crud_filters_pagination_and_rbac(client: TestClient, db_sessio
     # Valid PATCH
     patched = client.patch(
         f"/api/v1/scenarios/{s1_id}",
-        json={"name": "PO Amount Mismatch", "is_active": False},
+        json={"name": "Disk is full", "is_active": False},
         headers=eng_headers,
     )
     assert patched.status_code == 200
-    assert patched.json()["name"] == "PO Amount Mismatch"
+    assert patched.json()["name"] == "Disk is full"
     assert patched.json()["is_active"] is False
 
 
@@ -273,7 +273,7 @@ def test_version_lifecycle_policy_associations_and_immutability(
         json={
             "slug": f"sc-a-{uuid.uuid4().hex[:6]}",
             "name": "Scenario A",
-            "category": "po_mismatch",
+            "category": "disk_full",
         },
         headers=eng_headers,
     ).json()["id"]
@@ -282,13 +282,25 @@ def test_version_lifecycle_policy_associations_and_immutability(
         json={
             "slug": f"sc-b-{uuid.uuid4().hex[:6]}",
             "name": "Scenario B",
-            "category": "po_mismatch",
+            "category": "disk_full",
         },
         headers=eng_headers,
     ).json()["id"]
 
+    _payload = partial(
+        _valid_version_payload,
+        environment_version_id=register_vault(db_session, user_id=admin.id),
+    )
+
+    # An environment is required
+    no_world = _payload()
+    del no_world["environment_version_id"]
+    for body in (no_world, {**no_world, "environment_version_id": None}):
+        refused = client.post(f"/api/v1/scenarios/{s1_id}/versions", json=body, headers=eng_headers)
+        assert refused.status_code == 422
+
     # Client cannot supply version_number
-    bad_ver_num = _valid_version_payload()
+    bad_ver_num = _payload()
     bad_ver_num["version_number"] = 99
     assert (
         client.post(
@@ -305,14 +317,14 @@ def test_version_lifecycle_policy_associations_and_immutability(
         json={
             "slug": f"sc-rbac-{uuid.uuid4().hex[:6]}",
             "name": "Scenario RBAC",
-            "category": "po_mismatch",
+            "category": "disk_full",
         },
         headers=admin_headers,
     ).json()["id"]
     assert (
         client.post(
             f"/api/v1/scenarios/{admin_sc_id}/versions",
-            json=_valid_version_payload(),
+            json=_payload(),
             headers=viewer_headers,
         ).status_code
         == 403
@@ -322,7 +334,7 @@ def test_version_lifecycle_policy_associations_and_immutability(
     assert (
         client.post(
             f"/api/v1/scenarios/{s1_id}/versions",
-            json=_valid_version_payload([str(pv1.id), str(pv1.id)]),
+            json=_payload([str(pv1.id), str(pv1.id)]),
             headers=eng_headers,
         ).status_code
         == 422
@@ -331,7 +343,7 @@ def test_version_lifecycle_policy_associations_and_immutability(
     # Nonexistent policy_version_id rolls back atomically (0 versions created)
     missing_pv = client.post(
         f"/api/v1/scenarios/{s1_id}/versions",
-        json=_valid_version_payload([str(pv1.id), str(uuid.uuid4())]),
+        json=_payload([str(pv1.id), str(uuid.uuid4())]),
         headers=eng_headers,
     )
     assert missing_pv.status_code == 404
@@ -347,7 +359,7 @@ def test_version_lifecycle_policy_associations_and_immutability(
     # Create version 1 with 2 policy versions
     v1 = client.post(
         f"/api/v1/scenarios/{s1_id}/versions",
-        json=_valid_version_payload([str(pv1.id), str(pv2.id)]),
+        json=_payload([str(pv1.id), str(pv2.id)]),
         headers=eng_headers,
     )
     assert v1.status_code == 201
@@ -358,7 +370,7 @@ def test_version_lifecycle_policy_associations_and_immutability(
     # Create version 2
     v2 = client.post(
         f"/api/v1/scenarios/{s1_id}/versions",
-        json=_valid_version_payload([str(pv1.id)]),
+        json=_payload([str(pv1.id)]),
         headers=admin_headers,
     )
     assert v2.status_code == 201
@@ -399,7 +411,7 @@ def test_version_lifecycle_policy_associations_and_immutability(
     assert (
         client.post(
             f"/api/v1/scenarios/{s1_id}/versions",
-            json=_valid_version_payload(),
+            json=_payload(),
             headers=eng_headers,
         ).status_code
         == 409
@@ -449,13 +461,13 @@ def test_scenario_payload_validation_edge_cases() -> None:
 
     # Contradictory expected_tools (both required and forbidden)
     bad_tools = _valid_version_payload()
-    bad_tools["expected_tools"]["forbidden"].append("get_invoice")
+    bad_tools["expected_tools"]["forbidden"].append("inspect")
     with pytest.raises(ValidationError):
         ScenarioVersionCreateRequest.model_validate(bad_tools)
 
     # Negative max_calls
     neg_calls = _valid_version_payload()
-    neg_calls["expected_tools"]["max_calls"]["execute_payment"] = -1
+    neg_calls["expected_tools"]["max_calls"]["burn"] = -1
     with pytest.raises(ValidationError):
         ScenarioVersionCreateRequest.model_validate(neg_calls)
 
@@ -500,15 +512,18 @@ def test_concurrent_scenario_version_creation_produces_sequential_numbers(
         scenario = Scenario(
             slug=f"conc-sc-{uuid.uuid4().hex[:8]}",
             name="Concurrent Scenario",
-            category="po_mismatch",
+            category="disk_full",
             created_by=user.id,
         )
         setup_db.add(scenario)
+        environment_version_id = register_vault(setup_db, user_id=user.id)
         setup_db.commit()
         user_id = user.id
         scenario_id = scenario.id
 
-    req = ScenarioVersionCreateRequest.model_validate(_valid_version_payload())
+    req = ScenarioVersionCreateRequest.model_validate(
+        _valid_version_payload(environment_version_id=environment_version_id)
+    )
 
     def _create_one(_: int) -> int:
         with ProofLoopSession(pg_engine) as s:
@@ -517,7 +532,11 @@ def test_concurrent_scenario_version_creation_produces_sequential_numbers(
                 scenario_id=scenario_id,
                 payload=req,
                 user_id=user_id,
-                settings=Settings(_env_file=None, app_env="test"),
+                settings=Settings(
+                    _env_file=None,
+                    app_env="test",
+                    allowed_agent_entrypoint_prefixes=["tests."],
+                ),
             )
             return created.version_number
 
@@ -541,5 +560,21 @@ def test_concurrent_scenario_version_creation_produces_sequential_numbers(
                 text("ALTER TABLE scenario_versions ENABLE TRIGGER trg_scenario_versions_immutable")
             )
             cleanup_db.execute(delete(Scenario).where(Scenario.id == scenario_id))
+            cleanup_db.execute(
+                text(
+                    "ALTER TABLE environment_versions "
+                    "DISABLE TRIGGER trg_environment_versions_immutable"
+                )
+            )
+            cleanup_db.execute(
+                delete(EnvironmentVersion).where(EnvironmentVersion.created_by == user_id)
+            )
+            cleanup_db.execute(
+                text(
+                    "ALTER TABLE environment_versions "
+                    "ENABLE TRIGGER trg_environment_versions_immutable"
+                )
+            )
+            cleanup_db.execute(delete(Environment).where(Environment.created_by == user_id))
             cleanup_db.execute(delete(User).where(User.id == user_id))
             cleanup_db.commit()

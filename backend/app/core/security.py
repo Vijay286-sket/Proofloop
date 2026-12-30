@@ -1,5 +1,7 @@
 """Argon2id password hashing and PyJWT access-token utilities."""
 
+import hashlib
+import hmac
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -82,3 +84,12 @@ def decode_access_token(token: str, *, settings: Settings) -> dict[str, Any]:
             headers={"WWW-Authenticate": "Bearer"},
         ) from exc
     return payload
+
+
+def agent_signing_key(agent_version_id: uuid.UUID, *, settings: Settings) -> str:
+    """Derive the key that signs requests to one remote agent version. Nothing is stored."""
+    return hmac.new(
+        _require_jwt_secret(settings).encode(),
+        f"remote-agent:{agent_version_id}".encode(),
+        hashlib.sha256,
+    ).hexdigest()

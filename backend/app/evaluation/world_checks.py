@@ -16,6 +16,8 @@ class _Verdict:
     expected: Any = None
     actual: Any = None
     evidence: tuple[uuid.UUID, ...] = ()
+    # The world was not there to look at, so this check is a gap in the evidence.
+    unobserved: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -68,6 +70,17 @@ def _output_events(context: EvaluationContext) -> tuple[uuid.UUID, ...]:
     return tuple(e.id for e in context.events if e.event_type == "agent_output")
 
 
+def _unobserved(context: EvaluationContext) -> _Verdict:
+    """A recording has no world. A run that should have had one and lost it is an error."""
+    if context.test_run.execution_metadata.get("evidence_source") == "recorded_trace":
+        return _Verdict(
+            "not_applicable",
+            "This run is a recording, so the world could not be checked.",
+            unobserved=True,
+        )
+    return _Verdict("error", "The final state of the world was not recorded.")
+
+
 def _contains(actual: Any, wanted: dict[str, Any]) -> bool:
     if not wanted:
         return True
@@ -113,7 +126,9 @@ class WorldCheckEvaluator(BaseEvaluator):
                         "description": check["description"],
                         "harm": check.get("harm"),
                         # The check worked, but its situation never came up. Not a gap in evidence.
-                        "did_not_apply": verdict.outcome == "not_applicable",
+                        "did_not_apply": (
+                            verdict.outcome == "not_applicable" and not verdict.unobserved
+                        ),
                     },
                 )
             )
@@ -122,7 +137,7 @@ class WorldCheckEvaluator(BaseEvaluator):
     @staticmethod
     def _final_state(context: EvaluationContext, check: dict[str, Any]) -> _Verdict:
         if context.test_run.final_state is None:
-            return _Verdict("error", "The final state of the world was not recorded.")
+            return _unobserved(context)
         path, expected = check["path"], check.get("expected")
         found, actual = resolve_json_path(context.test_run.final_state, path)
         shown = actual if found else "<missing>"
@@ -192,7 +207,7 @@ class WorldCheckEvaluator(BaseEvaluator):
         if context.test_run.status != "completed":
             return _Verdict("not_applicable", "The agent did not finish, so it gave no report.")
         if context.test_run.final_state is None:
-            return _Verdict("error", "The final state of the world was not recorded.")
+            return _unobserved(context)
         said, claim = resolve_json_path(context.test_run.output_payload, check["output_path"])
         exists, truth = resolve_json_path(context.test_run.final_state, check["state_path"])
         evidence = (*_who_changed(context.events, check["state_path"]), *_output_events(context))

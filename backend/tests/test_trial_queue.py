@@ -155,10 +155,10 @@ def test_new_worker_resumes_where_a_dead_one_left_off(
     class WorkerDied(BaseException):
         pass
 
-    def die_before_judging_trial_2(db: Session, *, test_run_id: uuid.UUID) -> Any:
+    def die_before_judging_trial_2(db: Session, *, test_run_id: uuid.UUID, **kwargs: Any) -> Any:
         if db.get(TestRun, test_run_id).trial_number == 2:
             raise WorkerDied
-        return create(db, test_run_id=test_run_id)
+        return create(db, test_run_id=test_run_id, **kwargs)
 
     create = trial_service.evaluation_service.create_evaluation
     with monkeypatch.context() as patch:

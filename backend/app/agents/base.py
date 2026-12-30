@@ -110,6 +110,14 @@ class BaseAgentAdapter(ABC):
         """Name the agent acting right now, or None when the framework does not say."""
         return None
 
+    def is_outage(self, exc: BaseException) -> bool:
+        """Tell whether a failure says nothing about the agent."""
+        return is_provider_outage(exc)
+
+    def _load_target(self, context: AgentExecutionContext) -> Any:
+        """Find what will be run."""
+        return load_trusted_entrypoint(context.entrypoint, allowed_prefixes=self._allowed_prefixes)
+
     @abstractmethod
     def _run_framework(
         self,
@@ -159,10 +167,7 @@ class BaseAgentAdapter(ABC):
 
         start = time.perf_counter()
         try:
-            target = load_trusted_entrypoint(
-                context.entrypoint,
-                allowed_prefixes=self._allowed_prefixes,
-            )
+            target = self._load_target(context)
         except Exception as exc:
             duration_ms = round((time.perf_counter() - start) * 1000, 2)
             safe_message = sanitize_error_message(str(exc))
@@ -261,7 +266,7 @@ class BaseAgentAdapter(ABC):
                     code="AGENT_EXECUTION_ERROR",
                     message=safe_message,
                     error_type=type(exc).__name__,
-                    provider_outage=is_provider_outage(exc),
+                    provider_outage=self.is_outage(exc),
                 ),
                 metadata=ExecutionMetadata(
                     adapter_type=self.adapter_type,

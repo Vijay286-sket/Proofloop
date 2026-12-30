@@ -4,11 +4,13 @@ from fastapi import status
 
 from app.agents.base import BaseAgentAdapter
 from app.agents.custom_python import CustomPythonAdapter
+from app.agents.http_agent import HttpAgentAdapter
 from app.agents.langgraph_adapter import LangGraphAdapter
 from app.core.config import Settings
 from app.core.exceptions import AppError
 
-SUPPORTED_ADAPTER_TYPES: frozenset[str] = frozenset({"custom_python", "langgraph"})
+# Their code runs inside ProofLoop, so only trusted projects may register them.
+LOCAL_ADAPTER_TYPES: frozenset[str] = frozenset({"custom_python", "langgraph"})
 
 
 def get_adapter(adapter_type: str, *, settings: Settings) -> BaseAgentAdapter:
@@ -18,6 +20,11 @@ def get_adapter(adapter_type: str, *, settings: Settings) -> BaseAgentAdapter:
         return CustomPythonAdapter(allowed_entrypoint_prefixes=prefixes)
     if adapter_type == "langgraph":
         return LangGraphAdapter(allowed_entrypoint_prefixes=prefixes)
+    if adapter_type == "http":
+        return HttpAgentAdapter(
+            max_turns=settings.max_remote_agent_turns,
+            allowed_hosts=settings.allowed_remote_agent_hosts,
+        )
 
     raise AppError(
         code="UNSUPPORTED_ADAPTER_TYPE",

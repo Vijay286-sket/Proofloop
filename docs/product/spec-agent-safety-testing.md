@@ -19,6 +19,8 @@ Invoices remain supported as one environment among many.
 
 ## Differences from this spec
 
+- **Invoices were removed on 2026-12-24.** The product owner ended the built-in demo. Every scenario version now needs an environment, and no money formula runs by default. The mentions of an invoice environment below are history.
+
 | Planned | Built |
 |---|---|
 | `python_session` adapter with named actors | Not built. The actor comes from the LangGraph node name; plain Python agents show "not recorded" |

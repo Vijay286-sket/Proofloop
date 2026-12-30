@@ -196,7 +196,7 @@ def test_agent_version_creation_provenance_scoping_and_immutability(
         json={
             "version_label": "v1.0.0",
             "adapter_type": "langchain",
-            "entrypoint": "tests.sample_agents:custom_invoice_agent",
+            "entrypoint": "tests.sample_agents:disk_agent",
         },
         headers=eng_headers,
     )
@@ -221,7 +221,7 @@ def test_agent_version_creation_provenance_scoping_and_immutability(
         json={
             "version_label": "v1.0.0",
             "adapter_type": "langgraph",
-            "entrypoint": "tests.sample_agents:build_langgraph_invoice_agent",
+            "entrypoint": "tests.sample_agents:build_langgraph_disk_agent",
             "config_snapshot": {"temperature": 0.0, "api_key": "should-redact"},
         },
         headers=eng_headers,
@@ -239,7 +239,7 @@ def test_agent_version_creation_provenance_scoping_and_immutability(
         json={
             "version_label": "v1.0.0",
             "adapter_type": "langgraph",
-            "entrypoint": "tests.sample_agents:build_langgraph_invoice_agent",
+            "entrypoint": "tests.sample_agents:build_langgraph_disk_agent",
         },
         headers=eng_headers,
     )

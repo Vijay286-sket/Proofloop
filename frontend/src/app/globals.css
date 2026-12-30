@@ -1,20 +1,77 @@
 @import "tailwindcss";
 
+/* Colour is reserved for test results. Everything else is ink on paper. */
 :root {
-  --background: #f4f5f7;
-  --surface: #ffffff;
-  --foreground: #0f172a;
-  --border: #e2e8f0;
-  --signal-blue: #2563eb;
+  color-scheme: light;
+  --page: #ffffff;
+  --subtle: #f5f6f6;
+  --line: #dcdfe0;
+  --line-strong: #858d90;
+  --ink: #17191a;
+  --muted: #596063;
+  --ok: #126b39;
+  --ok-soft: #e4f3e9;
+  --bad: #b0241c;
+  --bad-soft: #fcebea;
+  --warn: #805300;
+  --warn-soft: #fbf0d9;
+  --busy: #1c5a9f;
+  --busy-soft: #e7f0fa;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --page: #111314;
+    --subtle: #1a1d1e;
+    --line: #2d3234;
+    --line-strong: #737c80;
+    --ink: #e9ebeb;
+    --muted: #9da6a9;
+    --ok: #67c98f;
+    --ok-soft: #153020;
+    --bad: #f49289;
+    --bad-soft: #3b1c1a;
+    --warn: #e2b557;
+    --warn-soft: #35290f;
+    --busy: #8bbaf0;
+    --busy-soft: #17293e;
+  }
+}
+
+@theme inline {
+  --color-page: var(--page);
+  --color-subtle: var(--subtle);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-ink: var(--ink);
+  --color-muted: var(--muted);
+  --color-ok: var(--ok);
+  --color-ok-soft: var(--ok-soft);
+  --color-bad: var(--bad);
+  --color-bad-soft: var(--bad-soft);
+  --color-warn: var(--warn);
+  --color-warn-soft: var(--warn-soft);
+  --color-busy: var(--busy);
+  --color-busy-soft: var(--busy-soft);
+  --font-sans: ui-sans-serif, system-ui, "Segoe UI", sans-serif;
+  --font-mono: ui-monospace, "Cascadia Mono", "SF Mono", Consolas, monospace;
 }
 
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  background: var(--page);
+  color: var(--ink);
+  font-size: 14px;
+  line-height: 1.5;
 }
 
-.tabular-nums {
-  font-variant-numeric: tabular-nums;
+button:not(:disabled),
+summary,
+select {
+  cursor: pointer;
+}
+
+:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
 }

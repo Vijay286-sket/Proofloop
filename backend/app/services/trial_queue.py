@@ -11,6 +11,7 @@ from contextlib import contextmanager
 from sqlalchemy import Connection, Engine, select, text
 from sqlalchemy.orm import Session
 
+from app.models.agent import AgentVersion
 from app.models.trial import TrialBatch
 
 ACTIVE_STATUSES = ("queued", "running")
@@ -41,7 +42,9 @@ def next_batch_id(db: Session) -> uuid.UUID | None:
     """Return the oldest unfinished batch that nobody is running."""
     candidates = db.scalars(
         select(TrialBatch.id)
-        .where(TrialBatch.status.in_(ACTIVE_STATUSES))
+        .join(AgentVersion, AgentVersion.id == TrialBatch.agent_version_id)
+        # An agent that connects itself runs its own trials.
+        .where(TrialBatch.status.in_(ACTIVE_STATUSES), AgentVersion.adapter_type != "sdk")
         .order_by(TrialBatch.created_at, TrialBatch.id)
     ).all()
     for batch_id in candidates:

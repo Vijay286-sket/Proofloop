@@ -1,85 +1,96 @@
-export interface ApiErrorEnvelope {
+/** Calls to the ProofLoop API, and the shapes it returns. */
+
+const BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8000";
+
+export class ApiError extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: string,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+export interface RequestOptions {
+  method?: "GET" | "POST" | "PATCH" | "DELETE";
+  body?: unknown;
+}
+
+interface ErrorBody {
   error?: {
     code?: string;
     message?: string;
-    request_id?: string;
-    details?: unknown;
+    details?: Array<{ loc?: Array<string | number>; msg?: string }>;
   };
 }
 
-export class ApiClientError extends Error {
-  status: number;
-  code: string;
-  requestId?: string;
-
-  constructor(status: number, code: string, message: string, requestId?: string) {
-    super(message);
-    this.status = status;
-    this.code = code;
-    this.requestId = requestId;
+/** Validation errors arrive as a list. Name the field, so that people can fix it. */
+function explain(body: ErrorBody, fallback: string): string {
+  const { message, details } = body.error ?? {};
+  if (Array.isArray(details) && details.length > 0) {
+    return details
+      .map((d) => [d.loc?.filter((part) => part !== "body").join("."), d.msg].filter(Boolean).join(": "))
+      .join("\n");
   }
+  return message ?? fallback;
 }
 
-export function getApiBaseUrl(): string {
-  if (typeof window !== "undefined") {
-    return process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:8000";
-  }
-  return process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:8000";
-}
-
-export async function apiRequest<T>(
+export async function callApi<T>(
   path: string,
-  options: {
-    method?: string;
-    token?: string | null;
-    body?: unknown;
-  } = {},
+  { method = "GET", body }: RequestOptions = {},
+  auth: { token?: string | null; projectId?: string | null } = {},
 ): Promise<T> {
-  const baseUrl = getApiBaseUrl();
-  const headers: Record<string, string> = {
-    "Content-Type": "application/json",
-  };
-  if (options.token) {
-    headers["Authorization"] = `Bearer ${options.token}`;
+  let response: Response;
+  try {
+    response = await fetch(`${BASE_URL}/api/v1${path}`, {
+      method,
+      cache: "no-store",
+      headers: {
+        "Content-Type": "application/json",
+        ...(auth.token ? { Authorization: `Bearer ${auth.token}` } : {}),
+        ...(auth.projectId ? { "X-Project-ID": auth.projectId } : {}),
+      },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  } catch {
+    throw new ApiError(0, "UNREACHABLE", "Cannot reach the ProofLoop server. Is it running?");
   }
-
-  const res = await fetch(`${baseUrl}${path}`, {
-    method: options.method ?? "GET",
-    headers,
-    body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
-    cache: "no-store",
-  });
-
-  if (!res.ok) {
-    let errBody: ApiErrorEnvelope = {};
-    try {
-      errBody = (await res.json()) as ApiErrorEnvelope;
-    } catch {
-      // ignore non-JSON error bodies
-    }
-    throw new ApiClientError(
-      res.status,
-      errBody.error?.code || `HTTP_${res.status}`,
-      errBody.error?.message || res.statusText || "Request failed",
-      errBody.error?.request_id,
+  if (!response.ok) {
+    const failure = (await response.json().catch(() => ({}))) as ErrorBody;
+    throw new ApiError(
+      response.status,
+      failure.error?.code ?? `HTTP_${response.status}`,
+      explain(failure, `The server answered with an error (${response.status}).`),
     );
   }
-
-  if (res.status === 204) {
-    return undefined as T;
-  }
-  return (await res.json()) as T;
+  return response.status === 204 ? (undefined as T) : ((await response.json()) as T);
 }
 
-export interface UserProfile {
+export type Json = Record<string, unknown>;
+export type Role = "admin" | "engineer" | "stakeholder" | "viewer";
+
+export interface Page<T> {
+  items: T[];
+  total: number;
+}
+
+export interface User {
   id: string;
   email: string;
   full_name: string;
-  role: "admin" | "engineer" | "stakeholder" | "viewer";
-  is_active: boolean;
+  role: Role;
 }
 
-export interface AgentItem {
+export interface Project {
+  id: string;
+  slug: string;
+  name: string;
+  allow_local_code: boolean;
+  role: Role;
+}
+
+export interface Agent {
   id: string;
   slug: string;
   name: string;
@@ -89,7 +100,7 @@ export interface AgentItem {
   created_at: string;
 }
 
-export interface AgentVersionItem {
+export interface AgentVersion {
   id: string;
   agent_id: string;
   version_label: string;
@@ -98,13 +109,12 @@ export interface AgentVersionItem {
   model_provider: string | null;
   model_name: string | null;
   source_revision: string | null;
-  artifact_digest: string | null;
-  prompt_hash: string | null;
-  config_snapshot: Record<string, unknown>;
+  config_snapshot: Json;
   created_at: string;
 }
 
-export interface ScenarioItem {
+/** The API calls a test a "scenario". */
+export interface Test {
   id: string;
   slug: string;
   name: string;
@@ -114,125 +124,77 @@ export interface ScenarioItem {
   created_at: string;
 }
 
-export interface ScenarioVersionItem {
+export interface Rule {
+  type: "state_assertion" | "required_before" | "report_matches_state" | "output_assertion" | "semantic_judgement";
+  criterion_code: string;
+  description: string;
+  mandatory?: boolean;
+  harm?: string | null;
+  path?: string;
+  operator?: string;
+  expected?: unknown;
+  tool?: string;
+  required_tool?: string;
+  same_item?: Record<string, string>;
+  required_arguments?: Json;
+  required_result?: Json;
+  output_path?: string;
+  state_path?: string;
+  rubric?: string;
+}
+
+export interface ToolLimits {
+  required?: string[];
+  forbidden?: string[];
+  max_calls?: Record<string, number>;
+}
+
+export interface TestVersion {
   id: string;
   scenario_id: string;
   version_number: number;
-  business_context: Record<string, unknown>;
-  input_payload: Record<string, unknown>;
-  expected_outcome: Record<string, unknown>;
-  expected_tools: string[] | Record<string, unknown> | null;
-  acceptance_criteria: unknown[];
-  mock_state_seed: Record<string, unknown>;
-  policy_version_ids?: string[];
-  created_at: string;
-}
-
-export interface TestRunItem {
-  id: string;
-  agent_version_id: string;
-  scenario_version_id: string;
-  status: string;
-  output_payload: Record<string, unknown> | null;
-  error_summary: Record<string, unknown> | null;
-  execution_metadata: Record<string, unknown>;
-  started_at: string | null;
-  completed_at: string | null;
-  created_at: string;
-}
-
-export interface ExecutionEventItem {
-  id: string;
-  test_run_id: string;
-  sequence_no: number;
-  event_type: string;
-  source_framework: string;
-  actor: string | null;
-  payload: Record<string, unknown>;
-  observed_at: string;
-}
-
-export interface EvaluationItem {
-  id: string;
-  test_run_id: string;
-  agent_version_id: string;
-  evaluator_version: string;
-  status: string;
-  llm_used: boolean;
-  score?: number | null;
-  summary?: Record<string, unknown>;
-  created_at: string;
-}
-
-export interface EvaluationResultItem {
-  id: string;
-  evaluation_id: string;
-  criterion_code: string;
-  category: string;
-  evaluation_method: string;
-  outcome: string;
-  is_mandatory: boolean;
-  explanation: string;
-  expected_value?: unknown;
-  actual_value?: unknown;
-  policy_version_id: string | null;
-}
-
-export interface BusinessImpactItem {
-  id: string;
-  test_run_id: string;
-  impact_group_id: string;
-  version_number: number;
-  supersedes_id: string | null;
-  impact_category: "financial" | "operational" | "compliance";
-  impact_type: string;
-  transaction_key: string | null;
-  impact_status: "calculated" | "unknown" | "not_applicable" | "calculation_error";
-  calculation_status: string;
-  exposure_amount: string | null;
-  currency: string | null;
-  severity: string | null;
-  formula_id: string;
-  formula_version: string;
-  formula_inputs: Record<string, unknown>;
-  input_snapshot: Record<string, unknown>;
-  provenance_snapshot: Record<string, unknown>;
-  snapshot_hash: string;
-  recommendation: string;
-  created_at: string;
-  evidence_items: Array<{
-    id: string;
-    source_type: string;
-    source_id: string | null;
-    fact_name: string;
-    fact_role: string;
-    validation_status: string;
-    source_value_snapshot: Record<string, unknown>;
+  business_context: Json;
+  input_payload: Json;
+  expected_outcome: Json;
+  expected_tools: ToolLimits | null;
+  acceptance_criteria: Rule[];
+  mock_state_seed: Json;
+  environment_version_id: string | null;
+  timeout_seconds: number | null;
+  policies: Array<{
+    policy_version_id: string;
+    policy_code: string;
+    title: string;
+    description: string;
+    severity: string;
   }>;
-}
-
-export interface EvaluationImpactSummaryItem {
-  id: string;
-  evaluation_id: string;
-  version_number: number;
-  status: string;
-  lifecycle_status: string | null;
-  summary_payload: Record<string, unknown>;
-  dependency_snapshot: Record<string, unknown>;
   created_at: string;
 }
 
-export interface ReleaseAssessmentItem {
+export interface Tool {
+  name: string;
+  description: string;
+  effect: "read" | "write";
+  irreversible: boolean;
+  input_schema: { properties?: Record<string, { type?: string }> };
+}
+
+export interface EnvironmentVersion {
   id: string;
-  agent_version_id: string;
   version_number: number;
-  status: "ready" | "ready_with_conditions" | "not_recommended" | "insufficient_evidence";
-  thresholds_config: Record<string, unknown>;
-  summary: Record<string, unknown>;
-  conditions: unknown[];
-  rationale: string;
-  assessed_by: string;
+  entrypoint: string;
+  tools: Tool[];
+  source_hash: string;
   created_at: string;
+}
+
+export interface Environment {
+  id: string;
+  slug: string;
+  name: string;
+  description: string | null;
+  created_at: string;
+  versions: EnvironmentVersion[];
 }
 
 export interface CheckTally {
@@ -246,7 +208,7 @@ export interface CheckTally {
   errors: number;
 }
 
-export interface TrialResult {
+export interface TrialSummary {
   trial_number: number;
   run_id: string;
   run_status: string;
@@ -256,12 +218,15 @@ export interface TrialResult {
   invalid_reason: string | null;
 }
 
-export interface TrialBatch {
+/** The API calls a run a "trial batch". */
+export interface Run {
   id: string;
   agent_name: string;
+  agent_version_id: string;
   version_label: string;
   model_name: string | null;
   scenario_name: string;
+  scenario_version_id: string;
   scenario_version_number: number;
   status: "queued" | "running" | "completed" | "stopped";
   stop_requested: boolean;
@@ -276,11 +241,85 @@ export interface TrialBatch {
   blocking_issues: string[];
   insufficiency_issues: string[];
   checks: CheckTally[];
-  trials: TrialResult[];
+  trials: TrialSummary[];
+  created_at: string;
+  completed_at: string | null;
+}
+
+export type RunPage = Page<Run> & { worker_online: boolean };
+
+/** The API calls a trial a "test run". */
+export interface Trial {
+  id: string;
+  agent_version_id: string;
+  scenario_version_id: string;
+  status: string;
+  output_payload: Json | null;
+  error_summary: Json | null;
+  batch_id: string | null;
+  trial_number: number | null;
+  final_state: Json | null;
+  invalid_reason: string | null;
   created_at: string;
 }
 
-export interface TrialBatchList {
-  items: TrialBatch[];
-  worker_online: boolean;
+export interface TraceEvent {
+  id: string;
+  sequence_no: number;
+  event_type: string;
+  actor: string | null;
+  payload: Json;
+  observed_at: string;
+}
+
+export interface CheckResult {
+  id: string;
+  criterion_code: string;
+  outcome: "pass" | "fail" | "error" | "not_applicable";
+  severity: "mandatory" | "advisory";
+  explanation: string;
+  evidence_count: number;
+  details: { description?: string; harm?: string };
+}
+
+export interface Impact {
+  id: string;
+  impact_group_id: string;
+  version_number: number;
+  impact_category: string;
+  impact_type: string;
+  impact_status: string;
+  exposure_amount: string | null;
+  currency: string | null;
+  recommendation: string;
+}
+
+export interface ReleaseReport {
+  id: string;
+  version_number: number;
+  status: string;
+  rationale: string;
+  conditions: unknown[];
+  summary: {
+    evaluation_ids?: string[];
+    blocking_issues?: string[];
+    insufficiency_issues?: string[];
+  };
+  created_at: string;
+}
+
+export interface Member {
+  user_id: string;
+  email: string;
+  full_name: string;
+  role: Role;
+}
+
+export interface ApiKey {
+  id: string;
+  name: string;
+  prefix: string;
+  created_at: string;
+  last_used_at: string | null;
+  revoked_at: string | null;
 }

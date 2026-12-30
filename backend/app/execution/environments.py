@@ -25,7 +25,6 @@ from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError,
 
 from app.agents.base import load_trusted_entrypoint
 from app.agents.tool_proxy import ToolArgumentsError
-from app.execution.mock_tools import MockToolEnvironment
 
 # A running backend keeps the code it imported first, even after the file is edited.
 _hash_when_loaded: dict[type, str] = {}
@@ -159,23 +158,3 @@ class EnvironmentWorld:
         """Refuse further calls, such as those from an agent that timed out."""
         with self._lock:
             self._closed = True
-
-
-class InvoiceWorld:
-    """The built-in invoice tools, used by scenarios that name no environment."""
-
-    def __init__(self, seed: dict[str, Any]) -> None:
-        self._environment = MockToolEnvironment(seed)
-
-    def tool_map(self) -> dict[str, Callable[..., Any]]:
-        return self._environment.as_tool_map()
-
-    def snapshot(self) -> dict[str, Any]:
-        return self._environment.snapshot()
-
-    def close(self) -> None:
-        """Nothing to do. Late calls are already left out of the trace."""
-
-    def actions(self) -> dict[str, Any]:
-        """Summarise simulated payments."""
-        return self._environment.snapshot_actions()

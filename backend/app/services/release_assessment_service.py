@@ -145,6 +145,10 @@ def create_release_assessment(
         run = db.get(TestRun, ev.test_run_id)
         if run is not None:
             executed_scenario_versions.add(run.scenario_version_id)
+            if run.execution_metadata.get("evidence_source") == "recorded_trace":
+                conditions.append(
+                    "Some evidence is a recording that ProofLoop did not observe itself."
+                )
             if run.status in ("failed", "timed_out"):
                 blocking_issues.append(f"TestRun {run.id} ended with status '{run.status}'.")
 

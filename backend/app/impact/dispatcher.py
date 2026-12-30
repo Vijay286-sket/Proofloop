@@ -25,25 +25,14 @@ class ImpactDispatcher:
         resolution: EvidenceResolutionResult,
         policy_versions: Sequence[PolicyVersion] = (),
         evaluation_results: Sequence[EvaluationResult] = (),
-        is_invoice_scenario: bool = True,
     ) -> ImpactDispatchResult:
         configured_rules, val_res = validate_policy_impact_rules(policy_versions)
         errors: list[str] = list(val_res.errors)
 
         rules_to_run: list[tuple[PolicyVersion | None, ImpactRuleConfig]] = list(configured_rules)
         if not rules_to_run:
-            # Default deterministic assurance rules when policies have no explicit impact_rules
+            # Without explicit impact_rules, only report broken rules. Money needs a policy.
             rules_to_run = [
-                (
-                    None,
-                    ImpactRuleConfig(
-                        rule_id="DEFAULT-FIN-EXCESS-PO",
-                        rule_type="financial_exposure",
-                        formula_id="FIN-EXCESS-PO",
-                        formula_version="1.0",
-                        required_inputs=["invoice_amount", "purchase_order_amount"],
-                    ),
-                ),
                 (
                     None,
                     ImpactRuleConfig(
@@ -55,10 +44,6 @@ class ImpactDispatcher:
                     ),
                 ),
             ]
-
-            if not is_invoice_scenario:
-                # Without purchase orders this formula can only answer "unknown".
-                rules_to_run = [r for r in rules_to_run if r[1].formula_id != "FIN-EXCESS-PO"]
 
         calculations: list[ImpactCalculationOutput] = []
         seen_rework_tasks: set[str] = set()

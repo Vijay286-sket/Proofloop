@@ -48,7 +48,7 @@ class AgentVersion(UUIDPrimaryKeyMixin, CreatedAtMixin, ImmutableRecordMixin, Ba
     __table_args__ = (
         UniqueConstraint("agent_id", "version_label", name="uq_agent_versions_agent_id_label"),
         CheckConstraint(
-            "adapter_type IN ('langgraph', 'custom_python')",
+            "adapter_type IN ('langgraph', 'custom_python', 'http', 'sdk', 'trace')",
             name="valid_adapter_type",
         ),
     )

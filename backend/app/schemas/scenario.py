@@ -259,8 +259,24 @@ class ReportMatchesState(_Criterion):
     harm: str | None = Field(default=None, max_length=200)
 
 
+class SemanticJudgement(_Criterion):
+    """Does free text meet a rubric? A model judges it, so it is advice only."""
+
+    type: Literal["semantic_judgement"]
+    rubric: str = Field(min_length=5, max_length=2000)
+    output_path: StatePath | None = None
+    mandatory: bool = False
+
+    @field_validator("mandatory")
+    @classmethod
+    def never_mandatory(cls, value: bool) -> bool:
+        if value:
+            raise ValueError("A model's judgement is advice, so it cannot be mandatory.")
+        return value
+
+
 AcceptanceCriterion = Annotated[
-    OutputAssertion | StateAssertion | RequiredBefore | ReportMatchesState,
+    OutputAssertion | StateAssertion | RequiredBefore | ReportMatchesState | SemanticJudgement,
     Field(discriminator="type"),
 ]
 
@@ -332,7 +348,7 @@ class ScenarioVersionCreateRequest(BaseModel):
     expected_tools: ExpectedToolsSpec | None = None
     acceptance_criteria: list[AcceptanceCriterion] = Field(default_factory=list)
     mock_state_seed: dict[str, Any] = Field(default_factory=dict)
-    environment_version_id: uuid.UUID | None = None
+    environment_version_id: uuid.UUID
     timeout_seconds: int | None = Field(default=None, ge=1, le=600)
     policy_version_ids: list[uuid.UUID] = Field(default_factory=list)
 

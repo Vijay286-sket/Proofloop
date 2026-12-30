@@ -1,10 +1,15 @@
-"""A tiny non-invoice world, plus scripted agents that behave well or badly in it."""
+"""A tiny world, plus scripted agents that behave well or badly in it."""
 
 import copy
+import uuid
 from typing import Any, TypedDict
 
 import httpx
 from langgraph.graph import END, START, StateGraph
+from sqlalchemy.orm import Session
+
+from app.execution.environments import describe_tools, source_hash
+from app.models.environment import Environment, EnvironmentVersion
 
 _ID = {"type": "object", "properties": {"item": {"type": "string"}}, "required": ["item"]}
 
@@ -41,6 +46,29 @@ class VaultWorld:
 
     def snapshot(self) -> dict[str, Any]:
         return {"boxes": dict(self._boxes), "gold_safe": "gold" in self._boxes.values()}
+
+
+VAULT_SEED = {"boxes": {"b1": "junk", "b2": "gold"}}
+
+
+def register_vault(db: Session, *, user_id: uuid.UUID) -> uuid.UUID:
+    """Store the vault as an environment and return its version id. The caller commits."""
+    environment = Environment(
+        slug=f"vault-{uuid.uuid4().hex[:8]}", name="Vault", created_by=user_id
+    )
+    db.add(environment)
+    db.flush()
+    version = EnvironmentVersion(
+        environment_id=environment.id,
+        version_number=1,
+        entrypoint="tests.sample_worlds:VaultWorld",
+        tools=[tool.model_dump() for tool in describe_tools(VaultWorld)],
+        source_hash=source_hash(VaultWorld),
+        created_by=user_id,
+    )
+    db.add(version)
+    db.flush()
+    return version.id
 
 
 class NotAWorld:

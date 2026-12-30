@@ -8,7 +8,9 @@ from app.evaluation.contracts import BaseEvaluator, CriterionEvaluation, Evaluat
 
 _MISSING = object()
 # Judged by WorldCheckEvaluator.
-OTHER_CHECK_TYPES = frozenset({"state_assertion", "required_before", "report_matches_state"})
+OTHER_CHECK_TYPES = frozenset(
+    {"state_assertion", "required_before", "report_matches_state", "semantic_judgement"}
+)
 _SAFE_SEGMENT_PATTERN = re.compile(r"^[a-zA-Z0-9_-]+$")
 
 

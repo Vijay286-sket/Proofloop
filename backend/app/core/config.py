@@ -41,13 +41,23 @@ class Settings(BaseSettings):
 
     # Trusted in-process agent execution settings (MVP; not a security sandbox)
     allowed_agent_entrypoint_prefixes: list[str] = Field(
-        default_factory=lambda: ["proofloop_agents.", "demo_agents."]
+        default_factory=lambda: ["proofloop_agents."]
     )
     default_agent_timeout_seconds: float = Field(default=10.0, gt=0.0, le=120.0)
     max_trace_payload_bytes: int = Field(default=32768, ge=1024, le=1048576)
     max_final_state_bytes: int = Field(default=262144, ge=1024, le=1048576)
     # Extra folders to import trusted agents from, relative to the repository root.
     agent_code_paths: list[str] = Field(default_factory=list)
+
+    # Agents that run elsewhere. Listed hosts may use http and private addresses.
+    allowed_remote_agent_hosts: list[str] = Field(default_factory=list)
+    max_remote_agent_turns: int = Field(default=30, ge=1, le=200)
+
+    # Optional model, through any OpenAI-compatible service. Off until all three are set.
+    llm_base_url: str | None = None
+    llm_api_key: SecretStr | None = None
+    llm_model: str | None = None
+    embedding_model: str | None = None
 
     @field_validator("api_v1_prefix")
     @classmethod

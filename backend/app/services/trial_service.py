@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.core.config import Settings
 from app.core.exceptions import AppError
+from app.intelligence.llm import LlmProvider, build_provider
 from app.models.agent import AgentVersion
 from app.models.business_impact import EvaluationImpactSummary
 from app.models.evaluation import Evaluation
@@ -158,6 +159,39 @@ def _locked_row(db: Session, batch_id: uuid.UUID) -> TrialBatch:
     return batch
 
 
+def record_finished_trial(
+    db: Session, batch: TrialBatch, run: TestRun, llm_provider: LlmProvider | None = None
+) -> None:
+    """Judge one trial of a batch whose agent connects itself, then end the batch if done."""
+    _judge(db, batch, run, llm_provider)
+    continue_or_finish(db, batch)
+
+
+def continue_or_finish(db: Session, batch: TrialBatch) -> bool:
+    """End the batch if no further trial should start. Tells whether it ended."""
+    db.refresh(batch)
+    if batch.status not in ACTIVE_STATUSES:
+        return True
+    runs = _runs(db, batch)
+    reason = _reason_to_stop(batch, runs)
+    if reason is None and len(runs) < batch.planned_trials:
+        return False
+    _finish(db, batch, stop_reason=reason)
+    return True
+
+
+def _reason_to_stop(batch: TrialBatch, runs: list[TestRun]) -> str | None:
+    """Why a batch should end before all its trials ran, if it should."""
+    if len(runs) >= batch.planned_trials:
+        return None
+    if batch.stop_requested:
+        return _STOPPED_ON_REQUEST
+    recent = [run.invalid_reason for run in runs[-MAX_INVALID_IN_A_ROW:]]
+    if len(recent) == MAX_INVALID_IN_A_ROW and all(recent):
+        return f"{MAX_INVALID_IN_A_ROW} invalid trials in a row. {recent[-1]}"
+    return None
+
+
 def _runs(db: Session, batch: TrialBatch) -> list[TestRun]:
     return list(
         db.scalars(
@@ -179,21 +213,14 @@ def _run_locked(
         return batch
     batch.status = "running"
     db.commit()
-    _settle(db, batch)
+    _settle(db, batch, build_provider(settings))
 
     while True:
         # Read afresh: somebody may have asked to stop.
         db.refresh(batch)
         runs = _runs(db, batch)
-        recent = [run.invalid_reason for run in runs[-MAX_INVALID_IN_A_ROW:]]
-        stop_reason = None
-        if len(runs) >= batch.planned_trials:
-            break
-        if batch.stop_requested:
-            stop_reason = _STOPPED_ON_REQUEST
-            break
-        if len(recent) == MAX_INVALID_IN_A_ROW and all(recent):
-            stop_reason = f"{MAX_INVALID_IN_A_ROW} invalid trials in a row. {recent[-1]}"
+        stop_reason = _reason_to_stop(batch, runs)
+        if stop_reason or len(runs) >= batch.planned_trials:
             break
         try:
             run = execute_test_run(
@@ -209,14 +236,14 @@ def _run_locked(
             db.rollback()
             stop_reason = exc.message
             break
-        _judge(db, batch, run)
+        _judge(db, batch, run, build_provider(settings))
         on_trial(run)
 
     _finish(db, batch, stop_reason=stop_reason)
     return batch
 
 
-def _settle(db: Session, batch: TrialBatch) -> None:
+def _settle(db: Session, batch: TrialBatch, llm_provider: LlmProvider | None = None) -> None:
     """Tidy up after an interruption: close unfinished trials and judge finished ones."""
     for run in _runs(db, batch):
         if run.status in ("pending", "running"):
@@ -224,16 +251,20 @@ def _settle(db: Session, batch: TrialBatch) -> None:
             run.invalid_reason = "Interrupted: the worker stopped during this trial."
             run.completed_at = datetime.now(UTC)
             db.commit()
-        _judge(db, batch, run)
+        _judge(db, batch, run, llm_provider)
 
 
-def _judge(db: Session, batch: TrialBatch, run: TestRun) -> None:
+def _judge(
+    db: Session, batch: TrialBatch, run: TestRun, llm_provider: LlmProvider | None = None
+) -> None:
     """Evaluate a valid trial. Does nothing for the parts that are already done."""
     if run.invalid_reason is not None:
         return
     evaluation_id = db.scalar(select(Evaluation.id).where(Evaluation.test_run_id == run.id))
     if evaluation_id is None:
-        evaluation_id = evaluation_service.create_evaluation(db, test_run_id=run.id).id
+        evaluation_id = evaluation_service.create_evaluation(
+            db, test_run_id=run.id, llm_provider=llm_provider
+        ).id
     summarized = select(EvaluationImpactSummary.id).where(
         EvaluationImpactSummary.evaluation_id == evaluation_id
     )

@@ -122,7 +122,7 @@ def _seed_core_entities(
         agent_id=agent.id,
         version_label="v1.0.0",
         adapter_type="langgraph",
-        entrypoint="demo.invoice_agent:graph",
+        entrypoint="ops_agents.night_shift:graph",
         model_provider="gemini",
         model_name="gemini-2.5-flash",
         source_revision="abc1234",
@@ -327,7 +327,7 @@ def test_cross_agent_version_release_assessment_is_rejected(db_session: Session)
         agent_id=agent_ver_1.agent_id,
         version_label="v2.0.0",
         adapter_type="custom_python",
-        entrypoint="demo.invoice_agent:run",
+        entrypoint="ops_agents.night_shift:run",
         created_by=user.id,
     )
     db_session.add(agent_ver_2)

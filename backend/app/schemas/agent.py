@@ -5,7 +5,7 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.agents.contracts import AdapterType
 
@@ -86,7 +86,8 @@ class AgentVersionCreateRequest(BaseModel):
 
     version_label: str = Field(min_length=1, max_length=64)
     adapter_type: AdapterType
-    entrypoint: str = Field(min_length=3, max_length=255)
+    # A Python module:name, or a URL for "http". Not used for "sdk" and "trace".
+    entrypoint: str = Field(default="", max_length=255)
 
     model_provider: str | None = Field(default=None, max_length=64)
     model_name: str | None = Field(default=None, max_length=128)
@@ -95,7 +96,7 @@ class AgentVersionCreateRequest(BaseModel):
     prompt_hash: str | None = Field(default=None, max_length=128)
     config_snapshot: dict[str, Any] = Field(default_factory=dict)
 
-    @field_validator("version_label", "entrypoint")
+    @field_validator("version_label")
     @classmethod
     def strip_required(cls, value: str) -> str:
         """Strip whitespace and reject blank strings."""
@@ -103,6 +104,16 @@ class AgentVersionCreateRequest(BaseModel):
         if not cleaned:
             raise ValueError("Field must not be blank.")
         return cleaned
+
+    @model_validator(mode="after")
+    def check_entrypoint(self) -> "AgentVersionCreateRequest":
+        """Require an entrypoint only where ProofLoop has to find the agent."""
+        self.entrypoint = self.entrypoint.strip()
+        if self.adapter_type in ("sdk", "trace"):
+            self.entrypoint = self.entrypoint or self.adapter_type
+        elif len(self.entrypoint) < 3:
+            raise ValueError("This connection type needs an entrypoint.")
+        return self
 
     @field_validator(
         "model_provider",
